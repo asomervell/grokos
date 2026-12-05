@@ -33,12 +33,12 @@ with tempfile.TemporaryDirectory(prefix="grokos-runtime-check-") as temporary:
     with disk.open("wb") as file:
         file.truncate(16 * 1024 * 1024)
     command = [str(runtime), "-machine", "virt,gic-version=3", "-cpu", "host",
-               "-accel", "hvf", "-smp", "1", "-m", "128M", "-nodefaults",
+               "-accel", "hvf", "-smp", "1", "-m", "256M", "-nodefaults",
                "-no-reboot", "-display", "none", "-monitor", "none", "-serial", "stdio",
                "-global", "virtio-mmio.force-legacy=false",
                "-kernel", str(guest / "kernel.bin"), "-initrd", str(guest / "system.img"),
-               "-append", "autostart=/bin/grok res=1280x800",
-               "-device", "virtio-gpu-device,xres=1280,yres=800",
+               "-append", "autostart=/bin/grok res=2560x1600 scale=200",
+               "-device", "virtio-gpu-device,xres=2560,yres=1600",
                "-device", "virtio-keyboard-device", "-device", "virtio-tablet-device",
                "-device", "virtio-rng-device", "-netdev", "user,id=net0",
                "-device", "virtio-net-device,netdev=net0", "-drive",
@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory(prefix="grokos-runtime-check-") as temporary:
     log = output.decode(errors="replace")
     checks = {"boot_complete": "boot complete" in log,
               "grok_started": bool(re.search(r"(?:started|launched) /bin/grok", log)) and "grok: window shown" in log,
-              "gpu": "display: virtio-gpu 1280x800" in log,
+              "gpu": "display: virtio-gpu 2560x1600" in log,
+              "scale": bool(re.search(r"compositor: 2560x1600,.*scale 200 %", log)),
               "input": "Keyboard" in log and "Tablet" in log,
               "rng": "CSPRNG seeded from the entropy source" in log,
               "network": "eth0 configured by DHCP" in log,

@@ -114,7 +114,7 @@ fn script(dark: bool, check: bool) {
     s.activate(set);
     s.settle();
     let w = s.window(set);
-    let min_btn = (w.frame.right() - 6 - 34 * 3 - 4 + 17, w.frame.y + 19);
+    let min_btn = (w.frame.x + 46, w.frame.y + 19);
     s.move_to(min_btn.0, min_btn.1);
     s.settle();
     s.shot("minimize-hover");

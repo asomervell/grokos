@@ -18,7 +18,7 @@ Download macOS DMG from [Releases](https://github.com/asomervell/grokos/releases
 - **Rust OS and desktop:** system services, compositor, native controls, applications, and Grok.
 - **Mac host:** a small native launcher and bundled QEMU runtime using Apple's hardware virtualization.
 
-The VM is allocated 128 MiB RAM; the host runtime uses additional memory. A private 16 MiB writable disk is created on first launch. No account or session is included in the download.
+The desktop defaults to 2560×1600 at 200% scale. The VM is allocated 256 MiB RAM; the host runtime uses additional memory. A private 16 MiB writable disk is created on first launch. No account or session is included in the download.
 
 ## Build
 

@@ -1,0 +1,98 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -23,6 +23,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "retina-window-size.h"
+ 
+ #import <Cocoa/Cocoa.h>
+ #import <QuartzCore/QuartzCore.h>
+@@ -195,6 +196,7 @@
+     int mouseX;
+     int mouseY;
+     bool mouseOn;
++    BOOL userSizedWindow;
+ }
+ - (void) switchSurface:(pixman_image_t *)image;
+ - (void) grabMouse;
+@@ -207,6 +209,7 @@
+ - (BOOL) isMouseGrabbed;
+ - (QEMUScreen) gscreen;
+ - (void) raiseAllKeys;
++- (void) noteUserResize;
+ @end
+ 
+ QemuCocoaView *cocoaView;
+@@ -495,21 +498,36 @@
+     return size;
+ }
+ 
++- (void) noteUserResize
++{
++    userSizedWindow = YES;
++}
++
+ - (void) resizeWindow
+ {
+-    [[self window] setContentAspectRatio:NSMakeSize(screen.width, screen.height)];
+-
+-    if (!([[self window] styleMask] & NSWindowStyleMaskResizable)) {
+-        CGFloat width = screen.width / [[self window] backingScaleFactor];
+-        CGFloat height = screen.height / [[self window] backingScaleFactor];
+-
+-        [[self window] setContentSize:NSMakeSize(width, height)];
+-        [[self window] center];
+-    } else if ([[self window] styleMask] & NSWindowStyleMaskFullScreen) {
+-        [[self window] setContentSize:[self fixAspectRatio:[self screenSafeAreaSize]]];
+-        [[self window] center];
++    NSWindow *window = [self window];
++    if (!window) {
++        return;
++    }
++    [window setContentAspectRatio:NSMakeSize(screen.width, screen.height)];
++
++    if ([window styleMask] & NSWindowStyleMaskFullScreen) {
++        [window setContentSize:[self fixAspectRatio:[self screenSafeAreaSize]]];
++        [window center];
++    } else if (!([window styleMask] & NSWindowStyleMaskResizable) ||
++               !userSizedWindow) {
++        NSScreen *display = [window screen] ?: [NSScreen mainScreen];
++        NSRect visible = [display visibleFrame];
++        NSRect available = [window contentRectForFrameRect:visible];
++        GrokosWindowSize size = grokos_window_size(
++            screen.width, screen.height, [window backingScaleFactor],
++            available.size.width, available.size.height);
++        [window setContentSize:NSMakeSize(size.width, size.height)];
++        NSRect frame = [window frame];
++        [window setFrameOrigin:NSMakePoint(NSMidX(visible) - frame.size.width / 2,
++                                           NSMidY(visible) - frame.size.height / 2)];
+     } else {
+-        [[self window] setContentSize:[self fixAspectRatio:[self frame].size]];
++        [window setContentSize:[self fixAspectRatio:[self frame].size]];
+     }
+ }
+ 
+@@ -1261,6 +1279,22 @@
+     [cocoaView ungrabMouse];
+ }
+ 
++- (void)windowWillStartLiveResize:(NSNotification *)notification
++{
++    [cocoaView noteUserResize];
++}
++
++- (BOOL)windowShouldZoom:(NSWindow *)window toFrame:(NSRect)newFrame
++{
++    [cocoaView noteUserResize];
++    return YES;
++}
++
++- (void)windowWillEnterFullScreen:(NSNotification *)notification
++{
++    [cocoaView noteUserResize];
++}
++
+ - (void)windowDidResize:(NSNotification *)notification
+ {
+     [cocoaView updateBounds];

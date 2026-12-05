@@ -1,0 +1,7 @@
+# GrokOS uses only the ARM virt platform and these MMIO virtio devices.
+CONFIG_ARM_VIRT=y
+CONFIG_VIRTIO_GPU=y
+CONFIG_VIRTIO_INPUT=y
+CONFIG_VIRTIO_NET=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_RNG=y

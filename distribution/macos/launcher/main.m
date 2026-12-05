@@ -152,10 +152,10 @@ static int AvailablePort(void) {
     NSInteger offset = NSTimeZone.localTimeZone.secondsFromGMT / 60;
     NSString *drivePath = [disk.path stringByReplacingOccurrencesOfString:@"," withString:@",,"];
     self.task.arguments = @[@"-machine", @"virt,gic-version=3", @"-accel", @"hvf", @"-cpu", @"host",
-        @"-smp", @"1", @"-m", @"128M", @"-nodefaults", @"-no-reboot", @"-display", @"cocoa,zoom-to-fit=on,zoom-interpolation=on",
+        @"-smp", @"1", @"-m", @"256M", @"-nodefaults", @"-no-reboot", @"-display", @"cocoa,zoom-to-fit=on,zoom-interpolation=on",
         @"-serial", @"stdio", @"-monitor", @"none", @"-kernel", kernel.path, @"-initrd", system.path,
-        @"-append", [NSString stringWithFormat:@"hosttz=%ld autostart=/bin/grok", (long)offset], @"-global", @"virtio-mmio.force-legacy=false",
-        @"-device", @"virtio-gpu-device,xres=1280,yres=800", @"-device", @"virtio-keyboard-device", @"-device", @"virtio-tablet-device",
+        @"-append", [NSString stringWithFormat:@"hosttz=%ld autostart=/bin/grok res=2560x1600 scale=200", (long)offset], @"-global", @"virtio-mmio.force-legacy=false",
+        @"-device", @"virtio-gpu-device,xres=2560,yres=1600", @"-device", @"virtio-keyboard-device", @"-device", @"virtio-tablet-device",
         @"-device", @"virtio-rng-device", @"-netdev", [NSString stringWithFormat:@"user,id=n0,hostfwd=tcp:127.0.0.1:%d-:4827", self.port],
         @"-device", @"virtio-net-device,netdev=n0", @"-drive", [NSString stringWithFormat:@"if=none,id=hd0,format=raw,file=%@", drivePath],
         @"-device", @"virtio-blk-device,drive=hd0"];

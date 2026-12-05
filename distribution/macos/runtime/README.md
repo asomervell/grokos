@@ -15,8 +15,10 @@ target. QEMU 11.1.4 is pinned by SHA-256. All non-system libraries are static.
 
 The minimal configuration removes TCG, other machine models, remote displays,
 audio, tools, firmware, plugins and optional host storage/TLS libraries. Guest
-networking still uses libslirp. `cocoa-title.patch` changes only the host window
-title; QEMU attribution and licenses remain in the distribution.
+networking still uses libslirp. `cocoa-title.patch` changes the host window
+title. `cocoa-retina.patch` opens the guest at its natural backing-pixel size,
+fitting smaller displays without overriding later manual window sizing. QEMU
+attribution and licenses remain in the distribution.
 
 Ship the `licenses/` output with the app and publish the corresponding
 `grokos-runtime-sources.tar` alongside every binary release. It includes all

@@ -37,7 +37,7 @@ shutil.copyfile(recipe / "dependencies.json", licenses / "dependencies.json")
     "GLib's bundled proxy-libintl stub (LGPL-2.0-or-later).\n"
     "Copyright notices and full license terms follow in this directory.\n"
     "The matching release includes grokos-runtime-sources.tar: complete pinned\n"
-    "source archives, checksums, build scripts and Cocoa title patch. Rebuild\n"
+    "source archives, checksums, build scripts and Cocoa patches. Rebuild\n"
     "with runtime/build.sh to modify or relink the runtime and its libraries.\n")
 shutil.copyfile(licenses / "README.txt", licenses / "NOTICE.txt")
 archive = root / "grokos-runtime-sources.tar"

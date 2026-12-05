@@ -34,6 +34,8 @@ mkdir -p deps-build "$prefix"
 cmake -S sources/pcre2-10.49 -B deps-build/pcre2 -G Ninja -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DPCRE2_BUILD_PCRE2GREP=OFF -DPCRE2_BUILD_TESTS=OFF -DPCRE2_SUPPORT_JIT=OFF -DPCRE2_BUILD_PCRE2_16=OFF -DPCRE2_BUILD_PCRE2_32=OFF
 cmake --build deps-build/pcre2 -j 8
 cmake --install deps-build/pcre2
+mkdir -p sources/glib-2.90.2/subprojects/packagecache
+cp sources/proxy-libintl-0.5.tar.gz sources/glib-2.90.2/subprojects/packagecache/
 meson setup --reconfigure deps-build/glib sources/glib-2.90.2 --prefix "$prefix" --default-library static --buildtype minsize -Dnls=disabled -Dtests=false -Dintrospection=disabled -Ddocumentation=false -Dman-pages=disabled -Dsysprof=disabled -Dlibmount=disabled -Dselinux=disabled -Dglib_debug=disabled -Dcharsetalias_dir=/grokos-runtime/lib -Dlocaledir=/grokos-runtime/share/locale
 ninja -C deps-build/glib -j 8
 meson install -C deps-build/glib --no-rebuild
@@ -50,6 +52,10 @@ meson install -C deps-build/dtc --no-rebuild
 cp "$recipe/devices.mak" "$root/sources/qemu-11.1.4/configs/devices/aarch64-softmmu/grokos.mak"
 if ! grep -q '@"GrokOS' "$root/sources/qemu-11.1.4/ui/cocoa.m"; then
     patch -d "$root/sources/qemu-11.1.4" -p1 < "$recipe/cocoa-title.patch"
+fi
+cp "$recipe/retina-window-size.h" "$root/sources/qemu-11.1.4/ui/retina-window-size.h"
+if ! grep -q 'retina-window-size.h' "$root/sources/qemu-11.1.4/ui/cocoa.m"; then
+    patch -d "$root/sources/qemu-11.1.4" -p1 < "$recipe/cocoa-retina.patch"
 fi
 mkdir -p "$root/build"
 cd "$root/build"

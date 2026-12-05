@@ -220,7 +220,7 @@ fn scripted_session_with_ui_apps() {
     let b = s.spawn_ui(Icon::Note, (600, 420), notes::Notes::new);
     s.settle();
     let wa = s.window(a);
-    s.click(wa.frame.right() - 60, wa.frame.y + 18);
+    s.click(wa.frame.x + 69, wa.frame.y + 19);
     s.settle();
     s.activate(b);
     s.settle();

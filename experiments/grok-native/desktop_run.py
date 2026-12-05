@@ -114,7 +114,7 @@ def relay(pid, disk, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--memory", type=int, default=128)
+    parser.add_argument("--memory", type=int, default=256)
     parser.add_argument("--control-port", type=int, default=61041)
     parser.add_argument("--disk", type=Path, default=DISK)
     parser.add_argument("--detach", action="store_true")
@@ -157,8 +157,8 @@ def main():
                "-smp", "1", "-m", f"{args.memory}M", "-nodefaults", "-no-reboot",
                "-display", display, "-serial", f"file:{SESSION / 'guest.log'}", "-monitor", "none",
                "-kernel", str(RUNTIME / "kernel.bin"), "-initrd", str(RUNTIME / "system.img"),
-               "-append", "hosttz=-480" + (" appperf" if args.appperf else ""), "-global", "virtio-mmio.force-legacy=false",
-               "-device", "virtio-gpu-device,xres=1280,yres=800", "-device", "virtio-keyboard-device",
+               "-append", "hosttz=-480 res=2560x1600 scale=200" + (" appperf" if args.appperf else ""), "-global", "virtio-mmio.force-legacy=false",
+               "-device", "virtio-gpu-device,xres=2560,yres=1600", "-device", "virtio-keyboard-device",
                "-device", "virtio-tablet-device", "-device", "virtio-rng-device",
                "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{args.control_port}-:4827",
                "-device", "virtio-net-device,netdev=n0", "-drive", f"if=none,id=hd0,format=raw,file={disk}",

@@ -145,11 +145,6 @@ const EDGE_IN: i32 = 4;
 const EDGE_OUT: i32 = 7;
 /// Corner hot zone length along each edge.
 const CORNER: i32 = 18;
-/// Title bar button size.
-pub(crate) const BTN_W: i32 = 34;
-pub(crate) const BTN_H: i32 = 28;
-const BTN_GAP: i32 = 2;
-const BTN_MARGIN: i32 = 6;
 
 impl Window {
     pub fn decor(&self, look: &Look) -> Decor {
@@ -223,35 +218,38 @@ impl Window {
         Size::new(s.w.min(maxw).max(self.min.w).max(1), s.h.min(maxh).max(self.min.h).max(1))
     }
 
-    /// The title bar buttons, in title-bar coordinates.
+    /// Whether this window supports the control's existing action.
+    fn control_enabled(&self, control: Ctl) -> bool {
+        match control {
+            Ctl::Close => true,
+            Ctl::Minimize => self.kind == WindowKind::Normal,
+            Ctl::Maximize => self.kind == WindowKind::Normal && self.resizable,
+        }
+    }
+
+    /// The shared traffic-light geometry, in title-bar coordinates.
+    fn traffic_lights(&self, look: &Look) -> [(Ctl, Rect); 3] {
+        let side = look.px(22);
+        let y = (self.chrome_height(look) - side) / 2;
+        [Ctl::Close, Ctl::Minimize, Ctl::Maximize].map(|control| {
+            let index = match control { Ctl::Close => 0, Ctl::Minimize => 1, Ctl::Maximize => 2 };
+            (control, Rect::new(look.px(12 + 23 * index), y, side, side))
+        })
+    }
+
+    /// The enabled title-bar buttons, in title-bar coordinates.
     pub fn buttons(&self, look: &Look) -> ([(Ctl, Rect); 3], usize) {
-        let d = self.decor(look);
         let mut out = [(Ctl::Close, Rect::EMPTY); 3];
-        if self.chrome_height(look) == 0 { return (out, 0); }
-        if self.integrated_titlebar {
-            for (i, ctl) in [Ctl::Close, Ctl::Minimize, Ctl::Maximize].iter().enumerate() {
-                out[i] = (*ctl, Rect::new(look.px(12 + 23 * i as i32), look.px(11), look.px(22), look.px(22)));
+        let mut count = 0;
+        if self.chrome_height(look) > 0 {
+            for (control, rect) in self.traffic_lights(look) {
+                if self.control_enabled(control) {
+                    out[count] = (control, rect);
+                    count += 1;
+                }
             }
-            return (out, if self.resizable { 3 } else { 2 });
         }
-        let mut list = [Ctl::Close; 3];
-        let mut n = 1;
-        if self.resizable && self.kind == WindowKind::Normal {
-            list[n] = Ctl::Maximize;
-            n += 1;
-        }
-        if self.kind == WindowKind::Normal {
-            list[n] = Ctl::Minimize;
-            n += 1;
-        }
-        let (bw, bh) = (look.px(BTN_W), look.px(BTN_H));
-        let y = (d.title - bh) / 2;
-        let mut x = self.frame.w - look.px(BTN_MARGIN) - bw;
-        for (i, c) in list[..n].iter().enumerate() {
-            out[i] = (*c, Rect::new(x, y, bw, bh));
-            x -= bw + look.px(BTN_GAP);
-        }
-        (out, n)
+        (out, count)
     }
 
     /// What part of the window `p` (screen coordinates) is over, if any.
@@ -347,9 +345,9 @@ impl Window {
         if self.title_cache.size() != size {
             self.title_cache = Surface::new(size.w, size.h);
         }
-        let (btns, n) = self.buttons(look);
+        let lights = self.traffic_lights(look);
+        let enabled = lights.map(|(control, _)| self.control_enabled(control));
         let title = &self.title;
-        let maximized = self.mode != Mode::Normal;
         let (hover, pressed, icon) = (self.hover, self.pressed, self.icon);
         let mut c = self.title_cache.canvas();
         c.clear(Color::TRANSPARENT);
@@ -357,17 +355,7 @@ impl Window {
             return;
         }
         if self.integrated_titlebar {
-            for (ctl, rect) in &btns[..n] {
-                let color = match ctl { Ctl::Close => 0xFF5F57, Ctl::Minimize => 0xFEBC2E, Ctl::Maximize => 0x28C840 };
-                let fill = Color::hex(color);
-                let fill = if pressed == Some(*ctl) { fill.lerp(Color::BLACK, 40) } else { fill };
-                let dot = Rect::new(rect.x + look.px(4), rect.y + look.px(4), look.px(14), look.px(14));
-                c.fill_rounded_rect(dot, look.pxf(7.0), fill);
-                if hover == Some(*ctl) {
-                    let icon = match ctl { Ctl::Close => Icon::Close, Ctl::Minimize => Icon::Minimize, Ctl::Maximize => Icon::Plus };
-                    icons.draw_centered(&mut c, icon, dot, look.px(10), Color::hex(0x402020));
-                }
-            }
+            paint_traffic_lights(&mut c, look, icons, &lights, enabled, focused, (hover, pressed));
             return;
         }
         let r = d.radius as f32;
@@ -388,7 +376,7 @@ impl Window {
         let colors = &look.ui.colors;
         // App badge: the app icon on a soft accent tile.
         let bs = px(24);
-        let badge = Rect::new(px(12), (size.h - bs) / 2, bs, bs);
+        let badge = Rect::new(lights[2].1.right() + px(12), (size.h - bs) / 2, bs, bs);
         let (badge_bg, badge_fg) = if palette.is_some() {
             (bg, fg)
         } else if focused {
@@ -405,38 +393,44 @@ impl Window {
         let lm = style.line_metrics();
         let baseline = ((size.h as f32 + lm.ascent - lm.descent) / 2.0) as i32;
         let left = badge.right() + px(10);
-        let right = if n > 0 { btns[n - 1].1.x - px(8) } else { size.w - px(12) };
+        let right = size.w - px(12);
         draw_text_elided(&mut c, glyphs, &style, Point::new(left, baseline), title, (right - left).max(0) as f32);
-        // Buttons.
-        for (ctl, rect) in &btns[..n] {
-            let hot = hover == Some(*ctl);
-            let down = pressed == Some(*ctl);
-            let mut ic = if palette.is_some() { fg } else if focused { colors.text_dim } else { look.title_fg_idle };
-            if hot || down {
-                let fill = match (ctl, down) {
-                    (Ctl::Close, false) => colors.danger,
-                    (Ctl::Close, true) => colors.danger_hover,
-                    (_, false) => if palette.is_some() { fg.fade(24) } else { look.btn_hover },
-                    (_, true) => if palette.is_some() { fg.fade(40) } else { look.btn_press },
-                };
-                c.fill_rounded_rect(*rect, rect.w.min(rect.h) as f32 * 0.5, fill);
-                ic = if *ctl == Ctl::Close { colors.on_danger } else if palette.is_some() { fg } else { colors.text };
-            }
-            match ctl {
-                Ctl::Maximize if maximized => {
-                    // "Restore": two stacked squares.
-                    let cx = rect.x + rect.w / 2;
-                    let cy = rect.y + rect.h / 2;
-                    let (a, b, n9) = (px(3), px(6), px(9));
-                    let (rr, sw) = (look.pxf(2.0), look.pxf(1.4));
-                    c.stroke_rounded_rect(Rect::new(cx - a, cy - b, n9, n9), rr, sw, ic);
-                    c.fill_rounded_rect(Rect::new(cx - b, cy - a, n9, n9), rr, bg);
-                    c.stroke_rounded_rect(Rect::new(cx - b, cy - a, n9, n9), rr, sw, ic);
-                }
-                Ctl::Maximize => icons.draw_centered(&mut c, Icon::Maximize, *rect, px(16), ic),
-                Ctl::Minimize => icons.draw_centered(&mut c, Icon::Minimize, *rect, px(16), ic),
-                Ctl::Close => icons.draw_centered(&mut c, Icon::Close, *rect, px(16), ic),
-            }
+        paint_traffic_lights(&mut c, look, icons, &lights, enabled, focused, (hover, pressed));
+    }
+}
+
+/// The same native controls are used above integrated content and ordinary title bars.
+fn paint_traffic_lights(
+    canvas: &mut vibe_gfx::Canvas<'_>,
+    look: &Look,
+    icons: &mut IconCache,
+    lights: &[(Ctl, Rect); 3],
+    enabled: [bool; 3],
+    focused: bool,
+    interaction: (Option<Ctl>, Option<Ctl>),
+) {
+    let (hover, pressed) = interaction;
+    for (index, (control, rect)) in lights.iter().enumerate() {
+        let color = match control {
+            Ctl::Close => 0xFF5F57,
+            Ctl::Minimize => 0xFEBC2E,
+            Ctl::Maximize => 0x28C840,
+        };
+        let fill = if enabled[index] && (focused || hover.is_some()) {
+            let fill = Color::hex(color);
+            if pressed == Some(*control) { fill.lerp(Color::BLACK, 40) } else { fill }
+        } else {
+            Color::hex(if look.dark { 0x5A5A5A } else { 0xB8B8B8 })
+        };
+        let dot = Rect::new(rect.x + look.px(4), rect.y + look.px(4), look.px(14), look.px(14));
+        canvas.fill_rounded_rect(dot, look.pxf(7.0), fill);
+        if enabled[index] && hover == Some(*control) {
+            let icon = match control {
+                Ctl::Close => Icon::Close,
+                Ctl::Minimize => Icon::Minimize,
+                Ctl::Maximize => Icon::Plus,
+            };
+            icons.draw_centered(canvas, icon, dot, look.px(10), Color::hex(0x402020));
         }
     }
 }

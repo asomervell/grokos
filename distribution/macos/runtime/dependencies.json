@@ -8,6 +8,14 @@
     "file": "glib-2.90.2.tar.xz"
   },
   {
+    "name": "proxy-libintl",
+    "version": "0.5",
+    "license": "LGPL-2.0-or-later",
+    "url": "https://github.com/frida/proxy-libintl/archive/refs/tags/0.5.tar.gz",
+    "sha256": "f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303",
+    "file": "proxy-libintl-0.5.tar.gz"
+  },
+  {
     "name": "libslirp",
     "version": "4.9.7",
     "license": "BSD-3-Clause",

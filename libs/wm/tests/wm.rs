@@ -171,7 +171,7 @@ fn minimize_restore_and_focus_order() {
     assert!(r.info(b, 1).focused);
     // Minimize B with its title-bar button.
     let f = r.info(b, 1).frame;
-    let min = (f.right() - 6 - 34 - 36 - 36 + 17, f.y + 19);
+    let min = (f.x + 46, f.y + 19);
     r.click(min.0, min.1);
     r.wait(400);
     assert!(r.info(b, 1).minimized);
