@@ -264,6 +264,20 @@ impl<M: Clone + 'static> Context<M> {
         Ok(())
     }
 
+    /// Sets native drag handles in logical client coordinates. Keep controls outside these
+    /// regions. At most 16 nonempty rectangles are accepted.
+    pub fn set_window_drag_regions(&self, regions: &[vibe_gfx::Rect]) -> Result<()> {
+        if regions.len() > 16 || regions.iter().any(|r| r.x < 0 || r.y < 0 || r.w <= 0 || r.h <= 0) {
+            return Err(Error::INVALID);
+        }
+        let mut inner = self.inner.borrow_mut();
+        let window = inner.window;
+        let k = inner.scale;
+        let regions = regions.iter().map(|r| vibe_proto::Rect::new(k.px(r.x), k.px(r.y), k.px(r.w), k.px(r.h))).collect();
+        inner.outbox.push(Request::SetWindowDragRegions { window, regions });
+        Ok(())
+    }
+
     /// Restores the native titlebar to the current desktop theme.
     pub fn reset_window_palette(&self) {
         let mut inner = self.inner.borrow_mut();

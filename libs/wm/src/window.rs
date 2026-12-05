@@ -1,6 +1,6 @@
 //! Window state, frame geometry, hit testing and the cached title bar.
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 
 use vibe_gfx::{draw_text_elided, Color, GlyphCache, Point, Radii, Rect, Size, Surface, TextStyle};
 use vibe_proto::{CursorShape, Edges, WindowKind, WindowStates};
@@ -93,6 +93,8 @@ pub(crate) struct Window {
     pub parent: Option<u32>,
     pub resizable: bool,
     pub skip_taskbar: bool,
+    pub integrated_titlebar: bool,
+    pub drag_regions: Vec<Rect>,
     pub title: String,
     pub icon: Icon,
     pub frame: Rect,
@@ -151,7 +153,17 @@ const BTN_MARGIN: i32 = 6;
 
 impl Window {
     pub fn decor(&self, look: &Look) -> Decor {
-        decor_for(self.mode, look)
+        self.decor_in_mode(self.mode, look)
+    }
+
+    pub fn decor_in_mode(&self, mode: Mode, look: &Look) -> Decor {
+        let mut d = decor_for(mode, look);
+        if self.integrated_titlebar { d.title = 0; d.border = 0; }
+        d
+    }
+
+    pub fn chrome_height(&self, look: &Look) -> i32 {
+        if self.integrated_titlebar && self.mode != Mode::Fullscreen { look.px(44) } else { self.decor(look).title }
     }
 
     pub fn content_rect(&self, look: &Look) -> Rect {
@@ -215,8 +227,12 @@ impl Window {
     pub fn buttons(&self, look: &Look) -> ([(Ctl, Rect); 3], usize) {
         let d = self.decor(look);
         let mut out = [(Ctl::Close, Rect::EMPTY); 3];
-        if d.title == 0 {
-            return (out, 0);
+        if self.chrome_height(look) == 0 { return (out, 0); }
+        if self.integrated_titlebar {
+            for (i, ctl) in [Ctl::Close, Ctl::Minimize, Ctl::Maximize].iter().enumerate() {
+                out[i] = (*ctl, Rect::new(look.px(12 + 23 * i as i32), look.px(11), look.px(22), look.px(22)));
+            }
+            return (out, if self.resizable { 3 } else { 2 });
         }
         let mut list = [Ctl::Close; 3];
         let mut n = 1;
@@ -280,6 +296,14 @@ impl Window {
         if !f.contains(p) {
             return None;
         }
+        if self.integrated_titlebar && self.mode != Mode::Fullscreen {
+            let local = Point::new(p.x - f.x, p.y - f.y);
+            let (buttons, count) = self.buttons(look);
+            for (ctl, rect) in &buttons[..count] {
+                if rect.contains(local) { return Some(Zone::Button(*ctl)); }
+            }
+            if self.drag_regions.iter().any(|r| r.contains(local)) { return Some(Zone::Title); }
+        }
         if p.y < f.y + d.title {
             let local = Point::new(p.x - f.x, p.y - f.y);
             let (btns, n) = self.buttons(look);
@@ -314,7 +338,7 @@ impl Window {
     /// snapshot, drawn from it).
     pub fn refresh_title(&mut self, look: &Look, focused: bool, glyphs: &mut GlyphCache, icons: &mut IconCache) {
         let d = self.decor(look);
-        let size = Size::new(self.frame.w.max(0), d.title);
+        let size = Size::new(self.frame.w.max(0), self.chrome_height(look));
         if !self.title_dirty && self.title_cache.size() == size {
             return;
         }
@@ -330,6 +354,20 @@ impl Window {
         let mut c = self.title_cache.canvas();
         c.clear(Color::TRANSPARENT);
         if size.h == 0 {
+            return;
+        }
+        if self.integrated_titlebar {
+            for (ctl, rect) in &btns[..n] {
+                let color = match ctl { Ctl::Close => 0xFF5F57, Ctl::Minimize => 0xFEBC2E, Ctl::Maximize => 0x28C840 };
+                let fill = Color::hex(color);
+                let fill = if pressed == Some(*ctl) { fill.lerp(Color::BLACK, 40) } else { fill };
+                let dot = Rect::new(rect.x + look.px(4), rect.y + look.px(4), look.px(14), look.px(14));
+                c.fill_rounded_rect(dot, look.pxf(7.0), fill);
+                if hover == Some(*ctl) {
+                    let icon = match ctl { Ctl::Close => Icon::Close, Ctl::Minimize => Icon::Minimize, Ctl::Maximize => Icon::Plus };
+                    icons.draw_centered(&mut c, icon, dot, look.px(10), Color::hex(0x402020));
+                }
+            }
             return;
         }
         let r = d.radius as f32;

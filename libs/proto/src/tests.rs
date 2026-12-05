@@ -49,6 +49,8 @@ fn requests() -> Vec<Request> {
         Request::SetSetting { setting: Setting::Resolution { w: 1920, h: 1200 } },
         Request::GetFullSettings,
         Request::SetSize { window: 2, width: 1104, height: 708 },
+        Request::SetWindowDragRegions { window: 7, regions: vec![] },
+        Request::SetWindowDragRegions { window: 7, regions: vec![Rect::new(88, 0, 100, 44)] },
         Request::SetWindowPalette { window: 7, palette: None },
         Request::SetWindowPalette { window: 7, palette: Some(WindowPalette {
             background: 0xff101010, foreground: 0xffeeeeee, border: 0xff292929,
@@ -398,4 +400,12 @@ fn window_palette_rejects_translucent_colors() {
         for c in colors { wire.extend_from_slice(&c.to_le_bytes()); }
         assert_eq!(Request::decode(&wire, &[]), Err(DecodeError::BadValue));
     }
+}
+
+#[test]
+fn drag_region_count_is_bounded() {
+    let mut bytes = Vec::new();
+    let request = Request::SetWindowDragRegions { window: 1, regions: vec![Rect::new(0, 0, 1, 1); 17] };
+    assert!(request.encode(&mut bytes, &mut Vec::new()).is_err());
+    assert!(Request::decode(&[21, 1, 0, 0, 0, 17], &[]).is_err());
 }

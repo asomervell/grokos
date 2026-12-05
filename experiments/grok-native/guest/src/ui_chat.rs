@@ -8,7 +8,9 @@ use crate::Attachment;
 #[derive(Default)]
 pub(super) struct Chat {
     pub(super) title: WidgetId,
-    pub(super) demo: WidgetId,
+    pub(super) privacy: WidgetId,
+    pub(super) header: WidgetId,
+    pub(super) header_center: WidgetId,
     pub(super) sidebar_toggle: WidgetId,
     pub(super) avatar_canvas: WidgetId,
     pub(super) avatar: crate::avatar::Avatar,
@@ -42,46 +44,62 @@ impl Chat {
     fn header(&mut self, b: &mut Builder<'_, Msg>) {
         b.row()
             .style(PanelStyle::Window)
-            .insets(Insets::xy(12, 8))
+            .insets(Insets::xy(16, 8))
+            .height(56)
+            .bind(&mut self.header)
             .spacing(8)
             .children(|b| {
-                b.icon_button(Icon::Menu)
-                    .tooltip("Show or hide conversations")
-                    .on_click(Msg::ToggleSidebar)
-                    .bind(&mut self.sidebar_toggle);
+                b.row().width(120).children(|b| {
+                    b.spacer().fill();
+                    b.icon_button(Icon::Menu)
+                        .flat()
+                        .tooltip("Show or hide conversations")
+                        .on_click(Msg::ToggleSidebar)
+                        .bind(&mut self.sidebar_toggle);
+                });
                 b.row()
                     .fill()
                     .justify(vibe_ui::Justify::Center)
                     .children(|b| {
-                        b.stack().style(PanelStyle::Capsule).children(|b| {
-                            b.row()
-                                .spacing(8)
-                                .insets(Insets::xy(12, 6))
-                                .align_items(Align::Center)
-                                .children(|b| {
-                                    b.canvas(Color::TRANSPARENT)
-                                        .size(24, 24)
-                                        .bind(&mut self.avatar_canvas);
-                                    b.label("Grok Bot").bind(&mut self.title);
-                                });
-                            b.button("")
-                                .flat()
-                                .on_click(Msg::ToggleDetails)
-                                .tooltip("Conversation details")
-                                .bind(&mut self.details);
-                        });
+                        b.stack()
+                            .style(PanelStyle::Capsule)
+                            .bind(&mut self.header_center)
+                            .children(|b| {
+                                b.row()
+                                    .spacing(8)
+                                    .insets(Insets::xy(12, 6))
+                                    .align_items(Align::Center)
+                                    .children(|b| {
+                                        b.canvas(Color::TRANSPARENT)
+                                            .size(24, 24)
+                                            .bind(&mut self.avatar_canvas);
+                                        b.label("Grok Bot").bind(&mut self.title);
+                                    });
+                                b.button("")
+                                    .flat()
+                                    .on_click(Msg::ToggleDetails)
+                                    .tooltip("Conversation details")
+                                    .bind(&mut self.details);
+                            });
                     });
                 b.icon_button(Icon::ArrowDown)
                     .tooltip("Jump to latest")
                     .on_click(Msg::Jump)
                     .visible(false)
                     .bind(&mut self.jump);
-                b.caption("Demo account")
-                    .visible(false)
-                    .bind(&mut self.demo);
-                b.icon_button(Icon::Settings)
-                    .tooltip("Preferences")
-                    .on_click(Msg::OpenPreferences);
+                b.row().width(120).children(|b| {
+                    b.spacer().fill();
+                    b.row()
+                        .style(PanelStyle::Capsule)
+                        .visible(false)
+                        .bind(&mut self.privacy)
+                        .insets(Insets::xy(12, 8))
+                        .spacing(7)
+                        .children(|b| {
+                            b.icon(Icon::Lock, 15);
+                            b.label("Private");
+                        });
+                });
             });
     }
 

@@ -318,7 +318,7 @@ impl Engine {
             w.min = Size::new(k(w.min.w), k(w.min.h));
             w.max = Size::new(if w.max.w > 0 { k(w.max.w) } else { 0 }, if w.max.h > 0 { k(w.max.h) } else { 0 });
             // The normal frame: same logical content size, same relative centre.
-            let d = crate::window::decor_for(crate::Mode::Normal, &look);
+            let d = w.decor_in_mode(crate::Mode::Normal, &look);
             let rescale = |f: Rect, old_d: crate::window::Decor| -> Rect {
                 let c = crate::window::content_of(f, old_d);
                 let size = crate::window::frame_for(Size::new(k(c.w).max(1), k(c.h).max(1)), d);
@@ -326,7 +326,8 @@ impl Engine {
                 let (cx, cy) = (f.x + f.w / 2, f.y + f.h / 2);
                 Rect::new(cx - size.w / 2, cy - size.h / 2, size.w, size.h)
             };
-            let old_look_d = crate::window::Decor { title: old.px(crate::look::TITLE_H), border: old.line(), radius: old.px(crate::look::RADIUS) };
+            let old_look_d = crate::window::Decor { title: if w.integrated_titlebar { 0 } else { old.px(crate::look::TITLE_H) }, border: if w.integrated_titlebar { 0 } else { old.line() }, radius: old.px(crate::look::RADIUS) };
+            for region in &mut w.drag_regions { *region = Rect::new(k(region.x), k(region.y), k(region.w), k(region.h)); }
             w.restore = rescale(w.restore, old_look_d);
             if w.mode == crate::Mode::Normal {
                 w.frame = rescale(w.frame, old_look_d);

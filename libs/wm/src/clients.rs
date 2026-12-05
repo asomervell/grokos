@@ -116,6 +116,13 @@ impl Engine {
                     self.dirty_switcher_win(id);
                 }
             }
+            Request::SetWindowDragRegions { window, regions } => {
+                let Some(i) = self.idx_of(client, window) else { return self.protocol_error(client, ErrorCode::BadWindow, window); };
+                if regions.len() > 16 || regions.iter().any(|r| r.x < 0 || r.y < 0 || r.w <= 0 || r.h <= 0 || r.x.checked_add(r.w).is_none() || r.y.checked_add(r.h).is_none()) {
+                    return self.protocol_error(client, ErrorCode::BadValue, window);
+                }
+                self.wins[i].drag_regions = regions.iter().map(|r| Rect::new(r.x, r.y, r.w, r.h)).collect();
+            }
             Request::SetWindowPalette { window, palette } => {
                 let Some(i) = self.idx_of(client, window) else {
                     return self.protocol_error(client, ErrorCode::BadWindow, window);
@@ -284,6 +291,8 @@ impl Engine {
             parent,
             resizable: flags.has(WindowFlags::RESIZABLE),
             skip_taskbar: flags.has(WindowFlags::SKIP_TASKBAR),
+            integrated_titlebar: flags.has(WindowFlags::INTEGRATED_TITLEBAR) && kind == WindowKind::Normal,
+            drag_regions: alloc::vec::Vec::new(),
             title,
             title_palette: None,
             icon,
@@ -320,7 +329,7 @@ impl Engine {
             seq,
         };
         let want = w.clamp_content(Size::new(dim(s[0]), dim(s[1])));
-        let frame = self.place(want, kind, parent, flags.has(WindowFlags::CENTERED));
+        let frame = self.place(want, kind, parent, flags.has(WindowFlags::CENTERED), w.decor(&self.look));
         w.frame = frame;
         w.restore = frame;
         // Insert below utilities (it is raised properly when mapped).

@@ -1,19 +1,26 @@
 //! Locally stored appearance and composer preferences for native Grok.
 
 use alloc::{format, string::String};
+use vibe_gfx::draw_text_elided;
 use vibe_rt::{
     fs::{self, File},
     process,
 };
-use vibe_ui::{Align, Builder, Icon, Insets, ListItem, Tone, Ui, VecModel, WidgetId};
+use vibe_ui::{
+    Align, Builder, Icon, Insets, ListModel, PanelStyle, Point, Rect, Row, RowPaint, TextRole,
+    Tone, Ui, WidgetId,
+};
 
 use crate::ui::Msg;
 
 const PATH: &str = "/data/grok-ui.conf";
-const SECTIONS: [(&str, Icon); 3] = [
+const SECTIONS: [(&str, Icon); 6] = [
     ("General", Icon::Settings),
-    ("Appearance", Icon::Sun),
-    ("Chat", Icon::Chat),
+    ("Computer", Icon::Monitor),
+    ("Permissions", Icon::Shield),
+    ("Vault", Icon::Lock),
+    ("Usage & billing", Icon::ChartBars),
+    ("Updates", Icon::Download),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,12 +125,13 @@ struct PreferenceWidgets {
     navigation: WidgetId,
     title: WidgetId,
     body: WidgetId,
-    groups: [WidgetId; 3],
-    headings: [WidgetId; 3],
+    groups: [WidgetId; 2],
+    headings: [WidgetId; 2],
     appearance: WidgetId,
     toggle: WidgetId,
     help: WidgetId,
     error: WidgetId,
+    section_note: WidgetId,
 }
 
 impl Preferences {
@@ -141,11 +149,11 @@ impl Preferences {
     pub(crate) fn open(&mut self, ui: &mut Ui<Msg>, authenticated: bool) {
         let mut widgets = PreferenceWidgets::default();
         ui.open_modal(|b| {
-            b.stack().fill().padding(24).children(|b| {
+            b.stack().fill().padding(22).children(|b| {
                 // The spacer gives the centered modal its preferred size. The card
                 // stretches to the space the layout can actually fit after a resize.
-                b.spacer().size(752, 490).align(Align::Center);
-                b.card().padding(12).children(|b| {
+                b.spacer().size(900, 690).align(Align::Center);
+                b.card().style(PanelStyle::Modal).padding(0).children(|b| {
                     b.row().fill().align_items(Align::Stretch).children(|b| {
                         preferences_navigation(b, &mut widgets);
                         b.separator();
@@ -164,11 +172,20 @@ impl Preferences {
             return;
         };
         ui.set_text(widgets.title, title);
-        for (group, (&panel, &heading)) in widgets.groups.iter().zip(&widgets.headings).enumerate()
-        {
-            ui.set_visible(panel, index == 0 || group == index);
+        for (&panel, &heading) in widgets.groups.iter().zip(&widgets.headings) {
+            ui.set_visible(panel, index == 0);
             ui.set_visible(heading, index == 0);
         }
+        let note = match index {
+            1 => "Open a bot’s Activity panel to view its computer.",
+            2 => "Permissions are managed by your Grok account.",
+            3 => "Vault items are managed by your Grok account.",
+            4 => "Usage and billing are managed by your Grok account.",
+            5 => "Install the latest GrokOS release to update the native app.",
+            _ => "",
+        };
+        ui.set_text(widgets.section_note, note);
+        ui.set_visible(widgets.section_note, index != 0);
         ui.scroll_to(widgets.body, 0);
     }
 
@@ -228,22 +245,54 @@ impl Preferences {
     }
 }
 
+struct SettingsNavigation;
+
+impl ListModel for SettingsNavigation {
+    fn len(&self) -> usize {
+        SECTIONS.len()
+    }
+    fn row<'a>(&'a self, index: usize, row: &mut Row<'a>) {
+        row.cell(SECTIONS[index].0);
+    }
+    fn paint_row(&self, index: usize, cx: &mut RowPaint<'_, '_>) -> bool {
+        let t = cx.theme;
+        let r = cx.rect;
+        cx.canvas.fill_rect(r, t.colors.bg);
+        if cx.selected || cx.hovered {
+            cx.canvas
+                .fill_rounded_rect(r.inset(t.px(1), t.px(2)), t.pxf(9.0), t.colors.control);
+        }
+        let icon = Rect::new(
+            r.x + t.px(10),
+            r.y + (r.h - t.px(20)) / 2,
+            t.px(20),
+            t.px(20),
+        );
+        cx.icons
+            .draw_centered(cx.canvas, SECTIONS[index].1, icon, t.px(20), t.colors.text);
+        let style = TextRole::Body.style(t, t.colors.text);
+        let metrics = style.line_metrics();
+        let baseline = r.y as f32 + (r.h as f32 + metrics.ascent - metrics.descent) * 0.5;
+        draw_text_elided(
+            cx.canvas,
+            cx.glyphs,
+            &style,
+            Point::new(r.x + t.px(44), baseline as i32),
+            SECTIONS[index].0,
+            (r.w - t.px(50)) as f32,
+        );
+        true
+    }
+}
+
 fn preferences_navigation(b: &mut Builder<'_, Msg>, widgets: &mut PreferenceWidgets) {
-    let items = SECTIONS
-        .iter()
-        .map(|(title, icon)| ListItem::new(title).icon(*icon, Tone::Normal))
-        .collect();
     b.column()
-        .width(154)
-        .insets(Insets::new(2, 16, 8, 8))
-        .spacing(9)
+        .width(196)
+        .insets(Insets::new(12, 14, 12, 16))
         .children(|b| {
-            b.row().insets(Insets::xy(12, 0)).children(|b| {
-                b.caption("Settings");
-            });
-            b.list(VecModel { items })
+            b.list(SettingsNavigation)
                 .transparent()
-                .row_height(36)
+                .row_height(35)
                 .fill()
                 .on_select(Msg::PreferencesSection)
                 .bind(&mut widgets.navigation);
@@ -258,11 +307,11 @@ fn preferences_content(
 ) {
     b.column()
         .fill()
-        .insets(Insets::new(20, 4, 12, 12))
-        .spacing(12)
+        .insets(Insets::new(32, 24, 24, 20))
+        .spacing(24)
         .children(|b| {
             b.row().spacing(8).children(|b| {
-                b.title(SECTIONS[0].0).fill().bind(&mut widgets.title);
+                b.heading(SECTIONS[0].0).fill().bind(&mut widgets.title);
                 b.icon_button(Icon::Close)
                     .flat()
                     .tooltip("Close settings (Escape)")
@@ -271,13 +320,16 @@ fn preferences_content(
             });
             b.scroll()
                 .fill()
-                .insets(Insets::new(0, 0, 12, 8))
-                .spacing(15)
+                .insets(Insets::new(0, 0, 8, 0))
+                .spacing(24)
                 .bind(&mut widgets.body)
                 .children(|b| {
+                    b.label("")
+                        .wrap()
+                        .visible(false)
+                        .bind(&mut widgets.section_note);
                     account_group(b, authenticated, widgets);
-                    appearance_group(b, settings.appearance, widgets);
-                    chat_group(b, settings.send_key, widgets);
+                    appearance_group(b, settings, widgets);
                     b.label("")
                         .tone(Tone::Danger)
                         .wrap()
@@ -292,10 +344,10 @@ fn account_group(b: &mut Builder<'_, Msg>, authenticated: bool, widgets: &mut Pr
         .spacing(6)
         .bind(&mut widgets.groups[0])
         .children(|b| {
-            b.heading("Account").bind(&mut widgets.headings[0]);
-            b.card().padding(12).children(|b| {
+            b.caption("Account").bind(&mut widgets.headings[0]);
+            b.card().padding(16).children(|b| {
                 b.row().spacing(10).children(|b| {
-                    b.icon(Icon::User, 18);
+                    b.icon(Icon::User, 32);
                     b.label(if authenticated {
                         "Signed in"
                     } else {
@@ -313,39 +365,30 @@ fn account_group(b: &mut Builder<'_, Msg>, authenticated: bool, widgets: &mut Pr
         });
 }
 
-fn appearance_group(
-    b: &mut Builder<'_, Msg>,
-    appearance: Appearance,
-    widgets: &mut PreferenceWidgets,
-) {
+fn appearance_group(b: &mut Builder<'_, Msg>, settings: Settings, widgets: &mut PreferenceWidgets) {
     b.column()
         .spacing(6)
         .bind(&mut widgets.groups[1])
         .children(|b| {
-            b.heading("Appearance").bind(&mut widgets.headings[1]);
-            b.card().padding(12).children(|b| {
-                b.row().spacing(10).children(|b| {
+            b.caption("Appearance").bind(&mut widgets.headings[1]);
+            b.card().padding(16).spacing(20).children(|b| {
+                b.row().height(42).spacing(10).children(|b| {
                     b.label("Theme").fill();
-                    b.dropdown(&Appearance::LABELS, appearance.index())
+                    b.dropdown(&Appearance::LABELS, settings.appearance.index())
                         .on_select(Msg::SetAppearance)
                         .bind(&mut widgets.appearance);
                 });
-            });
-        });
-}
-
-fn chat_group(b: &mut Builder<'_, Msg>, send_key: SendKey, widgets: &mut PreferenceWidgets) {
-    b.column()
-        .spacing(6)
-        .bind(&mut widgets.groups[2])
-        .children(|b| {
-            b.heading("Chat").bind(&mut widgets.headings[2]);
-            b.card().padding(12).spacing(6).children(|b| {
-                b.switch(send_key == SendKey::CtrlEnter)
-                    .text("Send with Ctrl+Enter only")
-                    .on_toggle(Msg::SetCtrlEnterOnly)
-                    .bind(&mut widgets.toggle);
-                b.caption(send_key.help()).wrap().bind(&mut widgets.help);
+                b.row().spacing(14).children(|b| {
+                    b.column().fill().spacing(4).children(|b| {
+                        b.label("Send with Ctrl+Enter");
+                        b.caption(settings.send_key.help())
+                            .wrap()
+                            .bind(&mut widgets.help);
+                    });
+                    b.switch(settings.send_key == SendKey::CtrlEnter)
+                        .on_toggle(Msg::SetCtrlEnterOnly)
+                        .bind(&mut widgets.toggle);
+                });
             });
         });
 }
@@ -425,13 +468,15 @@ mod tests {
             10,
         );
         let Some(Msg::PreferencesSection(index)) = ui.next_message() else {
-            panic!("the down arrow should select the Appearance section");
+            panic!("the down arrow should select the Computer section");
         };
         assert_eq!(index, 1);
         preferences.select_section(&mut ui, index);
-        assert_eq!(ui.text(widgets.title), "Appearance");
-        assert!(ui.is_visible(widgets.appearance));
-        assert!(!ui.is_visible(widgets.toggle));
+        assert_eq!(ui.text(widgets.title), "Computer");
+        assert!(!ui.is_visible(widgets.appearance));
+        assert!(ui.is_visible(widgets.section_note));
+        preferences.select_section(&mut ui, 0);
+        ui.set_selected(widgets.navigation, Some(0));
 
         ui.focus(widgets.appearance);
         ui.handle_event(Event::Resize(Size::new(665, 420)), 20);
@@ -439,9 +484,9 @@ mod tests {
         assert!(shrunk_body.w < body.w && shrunk_body.h < body.h);
         assert!(shrunk_body.right() < ui.size().w);
         assert!(shrunk_body.bottom() < ui.size().h);
-        assert_eq!(ui.selected(widgets.navigation), Some(1));
+        assert_eq!(ui.selected(widgets.navigation), Some(0));
         assert_eq!(ui.focused(), Some(widgets.appearance));
-        assert_eq!(ui.text(widgets.title), "Appearance");
+        assert_eq!(ui.text(widgets.title), "General");
 
         ui.handle_event(
             Event::KeyDown {

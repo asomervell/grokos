@@ -22,6 +22,10 @@ use crate::{Test, check, check_eq};
 
 pub static TESTS: &[Test] = &[
     Test {
+        name: "agent::unavailable_relay_keeps_setup_open",
+        f: unavailable_relay_keeps_setup_open,
+    },
+    Test {
         name: "agent::text_answer",
         f: text_answer,
     },
@@ -54,6 +58,27 @@ pub static TESTS: &[Test] = &[
         f: interactive,
     },
 ];
+
+fn unavailable_relay_keeps_setup_open() {
+    // No service owns loopback port 1 in the guest. The interactive app must expose
+    // setup even though this relay cannot answer; no key capability is handed in.
+    let endpoint = "http://127.0.0.1:1";
+    let mut run = spawn(&["--endpoint", endpoint]);
+    check!(run.until("setup> ", 15), "setup prompt missing: {:?}", run.text);
+    run.send("/key status\r");
+    check!(run.until("no access to the key store", 5), "setup key command was unavailable: {:?}", run.text);
+    // Discard the first prompt so this proves the new attempt stayed interactive.
+    run.text.clear();
+    run.send("/retry\r");
+    check!(run.until("cannot reach the model relay", 15), "retry did not reconnect: {:?}", run.text);
+    check!(run.until("setup> ", 15), "retry closed Agent: {:?}", run.text);
+    run.send("/exit\r");
+    check_eq!(run.finish(5), 0);
+
+    let mut run = spawn(&["--endpoint", endpoint, "-p", "hello"]);
+    check_eq!(run.finish(15), 1);
+    check!(!run.text.contains("setup> "), "scripts must not wait for setup input");
+}
 
 const PROVIDERS: [&str; 2] = ["anthropic", "deepseek"];
 

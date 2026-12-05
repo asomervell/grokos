@@ -226,6 +226,91 @@ fn programs() -> String {
     v.join(", ")
 }
 
+/// Resolves an available connection without consuming setup input.
+fn connect_route(
+    conf: &Config,
+    endpoint_from: &str,
+    keeper: &mut Option<SecretKeeper>,
+    ui: &mut Ui,
+) -> Result<(ProviderId, Via), String> {
+    let stored = keeper.as_ref().map(|k| stored_keys(k, ui));
+    match choose_route(conf, stored.as_ref()) {
+        Route::Direct { provider, origin } => {
+            let key_store = keeper.take().ok_or(key::NO_ACCESS)?;
+            Ok((
+                provider,
+                Via::Direct(Direct::new(provider, origin, key_store)),
+            ))
+        }
+        Route::Relay { key_unused, .. } => {
+            let ep = Endpoint::parse(conf.endpoint())?;
+            if let Some(provider) = key_unused {
+                ui.warn(&format!(
+                    "using the relay at {} (named by {endpoint_from}): the stored {} key is NOT used (remove the endpoint to call the provider directly)",
+                    ep.base, provider.name()
+                ));
+            }
+            let status = if vibe_agent::config::configured_provider(conf).is_none() {
+                match net::status(&ep) {
+                    Ok(status) => Some(status),
+                    Err(true) => {
+                        return Err(format!("cannot reach the model relay at {}", ep.base));
+                    }
+                    Err(false) => None,
+                }
+            } else {
+                None
+            };
+            Ok((choose_provider(conf, status)?, Via::Relay(ep)))
+        }
+    }
+}
+
+/// Remains usable on a fresh install, without a host-side development relay.
+fn configure_connection(input: &mut term::In, ui: &mut Ui, keeper: Option<&SecretKeeper>) -> bool {
+    if ui.color {
+        ui.out.esc("\x1b]0;Agent\x07");
+    }
+    ui.note("Agent setup: /key set anthropic or /key set deepseek connects with your API key. /retry reconnects to the relay; /exit closes Agent.");
+    loop {
+        let line = match input.read_line(&mut ui.out, "setup> ") {
+            Line::Text(line) => line,
+            Line::Interrupted => continue,
+            Line::Eof => return false,
+        };
+        let line = line.trim();
+        match line {
+            "" => continue,
+            "/exit" | "/quit" => return false,
+            "/retry" => return true,
+            "/help" => ui.note("/key status; /key set anthropic|deepseek; /key remove anthropic|deepseek; /retry; /exit"),
+            line if line == "/key" || line.starts_with("/key ") => {
+                let Some(keeper) = keeper else {
+                    ui.error(key::NO_ACCESS);
+                    continue;
+                };
+                let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+                match key::parse(&words) {
+                    Err(error) => ui.error(&error),
+                    Ok((command, yes)) => {
+                        let changed = !matches!(command, key::Cmd::Status);
+                        match key::run(keeper, command, yes, input, &mut ui.out) {
+                            Ok(text) => {
+                                ui.note(text.trim_end());
+                                if changed {
+                                    return true;
+                                }
+                            }
+                            Err(error) => ui.error(&error),
+                        }
+                    }
+                }
+            }
+            _ => ui.note("Connect a model with /key set anthropic or /key set deepseek, or use /retry after starting the relay."),
+        }
+    }
+}
+
 fn main() -> i32 {
     // The store's capability, if the launcher gave one: kept reduced to exactly `SECRETS`
     // (never passed to a child: the kernel refuses to move such a handle).
@@ -234,7 +319,7 @@ fn main() -> i32 {
     if argv.first() == Some(&"key") {
         return key_command(&argv[1..], keeper);
     }
-    let (input, out) = term::open();
+    let (mut input, out) = term::open();
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -270,14 +355,11 @@ fn main() -> i32 {
     };
     conf.overlay(&args.cli);
     // An endpoint is always the relay (http://): check it before anything else.
-    let ep = match Endpoint::parse(conf.endpoint()) {
-        Ok(e) => e,
-        Err(e) => {
-            ui.error(&e);
-            ui.flush();
-            return 2;
-        }
-    };
+    if let Err(e) = Endpoint::parse(conf.endpoint()) {
+        ui.error(&e);
+        ui.flush();
+        return 2;
+    }
 
     // A session to continue?
     let mut conv = Conversation::new();
@@ -306,53 +388,19 @@ fn main() -> i32 {
         }
     }
 
-    // The route: the stored key (direct HTTPS) or the relay.
-    let stored = keeper.as_ref().map(|k| stored_keys(k, &mut ui));
-    let route = choose_route(&conf, stored.as_ref());
+    // Keep the setup controls available even before a provider is configured.
     let mut keeper = keeper;
-    let (pid, via) = match route {
-        Route::Direct { provider, origin } => {
-            let Some(k) = keeper.take() else {
-                unreachable!("a direct route needs the store")
-            };
-            (provider, Via::Direct(Direct::new(provider, origin, k)))
-        }
-        Route::Relay { key_unused, .. } => {
-            if let Some(kp) = key_unused {
-                ui.warn(&format!(
-                    "using the relay at {} (named by {endpoint_from}): the stored {} key is NOT used (remove the endpoint to call the provider directly)",
-                    ep.base,
-                    kp.name()
-                ));
-            }
-            // The provider: configured, implied by the model, or what the relay can serve.
-            let status = if vibe_agent::config::configured_provider(&conf).is_none() {
-                match net::status(&ep) {
-                    Ok(s) => Some(s),
-                    Err(true) => {
-                        let hint = if keeper.is_none() {
-                            " (a key stored in vibeOS is used only by the agent started from the launcher's Agent entry)"
-                        } else {
-                            ""
-                        };
-                        ui.error(&format!(
-                            "cannot reach the relay at {} (connection refused). Start it on the host: cargo xtask relay{hint}",
-                            ep.base
-                        ));
-                        ui.flush();
-                        return 1;
-                    }
-                    Err(false) => None,
-                }
-            } else {
-                None
-            };
-            match choose_provider(&conf, status) {
-                Ok(p) => (p, Via::Relay(ep)),
-                Err(e) => {
-                    ui.error(&e);
-                    ui.flush();
+    let (pid, via) = loop {
+        match connect_route(&conf, endpoint_from, &mut keeper, &mut ui) {
+            Ok(route) => break route,
+            Err(error) => {
+                ui.error(&error);
+                ui.flush();
+                if !interactive {
                     return 1;
+                }
+                if !configure_connection(&mut input, &mut ui, keeper.as_ref()) {
+                    return 0;
                 }
             }
         }

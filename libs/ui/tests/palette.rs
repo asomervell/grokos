@@ -79,3 +79,21 @@ fn incoming_bubble_has_reference_gradient_and_transparent_corners() {
     assert_eq!(sample(80, 98), theme.colors.bubble_bottom.0);
     assert_eq!(sample(0, 0), theme.colors.bg.0);
 }
+
+#[test]
+fn modal_shell_uses_window_background_and_keeps_rounded_corners() {
+    let theme = Theme::dark(harness::fonts());
+    let mut ui = Ui::<()>::new(theme, Size::new(180, 120));
+    ui.build(|b| {
+        b.column()
+            .fill()
+            .style(PanelStyle::Fill(vibe_ui::Color::hex(0x773311)))
+            .children(|b| {
+                b.column().width(160).height(100).style(PanelStyle::Modal);
+            });
+    });
+    let mut surface = Surface::new(180, 120);
+    ui.paint(&mut surface.canvas());
+    assert_eq!(surface.pixel(80, 50), Some(theme.colors.bg.0));
+    assert_eq!(surface.pixel(0, 0), Some(0xff773311));
+}

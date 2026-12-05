@@ -7,8 +7,8 @@ use alloc::{
 };
 use vibe_gfx::draw_text_elided;
 use vibe_ui::{
-    Align, Builder, ButtonStyle, CanvasDraw, Color, Icon, Justify, ListModel, PanelStyle, Point,
-    Rect, Row, RowPaint, TextAlign, TextRole, Tone, Ui, WidgetId,
+    Align, Builder, ButtonStyle, CanvasDraw, Color, Icon, Insets, Justify, ListModel, PanelStyle,
+    Point, Rect, Row, RowPaint, TextAlign, TextRole, Tone, Ui, WidgetId,
 };
 
 use crate::{
@@ -37,6 +37,8 @@ const PIN_AVATAR_SIZE: i32 = 64;
 pub(crate) struct Roster {
     panel: WidgetId,
     menu: WidgetId,
+    header: WidgetId,
+    search_open: bool,
     search: WidgetId,
     search_field: WidgetId,
     pinned_row: WidgetId,
@@ -58,24 +60,41 @@ impl Roster {
             .column()
             .width(SIDEBAR_WIDTH)
             .style(PanelStyle::Sidebar)
-            .padding(11)
-            .spacing(8)
+            .insets(Insets::new(16, 0, 16, 12))
+            .spacing(14)
             .children(|b| {
+                b.row()
+                    .height(56)
+                    .spacing(10)
+                    .bind(&mut roster.header)
+                    .children(|b| {
+                        b.spacer().width(88);
+                        b.spacer().fill();
+                        b.icon_button(Icon::Search)
+                            .style(ButtonStyle::Secondary)
+                            .size(36, 36)
+                            .tooltip("Search conversations (Ctrl+F)")
+                            .on_click(Msg::FocusSearch);
+                        b.icon_button(Icon::Plus)
+                            .style(ButtonStyle::Secondary)
+                            .size(36, 36)
+                            .tooltip("Add or organize conversations")
+                            .on_click(Msg::Roster(RosterAction::Menu))
+                            .bind(&mut roster.menu);
+                    });
                 roster.search = b.row().spacing(6).visible(false).children(|b| {
-                    b.icon(Icon::Search, 16);
                     b.text_field("")
                         .fill()
-                        .placeholder("Search")
+                        .placeholder("Search conversations")
                         .tooltip("Search conversations (Ctrl+F)")
                         .on_change(Msg::SearchChanged)
                         .on_submit(Msg::Roster(RosterAction::SearchSubmit))
                         .bind(&mut roster.search_field);
-                    b.icon_button(Icon::More)
+                    b.icon_button(Icon::Close)
                         .flat()
-                        .tooltip("Organize conversations")
-                        .on_click(Msg::Roster(RosterAction::Menu))
-                        .visible(false)
-                        .bind(&mut roster.menu);
+                        .size(28, 28)
+                        .tooltip("Close search")
+                        .on_click(Msg::CloseSearch);
                 });
                 roster.pinned_row = b
                     .row()
@@ -93,16 +112,39 @@ impl Roster {
                     .visible(false)
                     .bind(&mut roster.list);
                 b.caption("").wrap().visible(false).bind(&mut roster.empty);
+                b.row().height(44).spacing(10).children(|b| {
+                    b.icon_button(Icon::User)
+                        .size(36, 36)
+                        .tooltip("Account settings")
+                        .on_click(Msg::OpenPreferences);
+                    b.stack().fill().children(|b| {
+                        b.row().children(|b| {
+                            b.label("Account");
+                            b.spacer().fill();
+                        });
+                        b.button("")
+                            .flat()
+                            .tooltip("Account settings")
+                            .on_click(Msg::OpenPreferences);
+                    });
+                    b.icon_button(Icon::Grid)
+                        .size(36, 36)
+                        .tooltip("Settings")
+                        .on_click(Msg::OpenPreferences);
+                });
             });
         roster
     }
 
     pub(crate) fn render(&mut self, ui: &mut Ui<Msg>, state: &AppState) {
         if !state.authenticated {
-            ui.load_text(self.search_field, String::new());
+            ui.set_text(self.search_field, "");
             self.edit = None;
         }
-        ui.set_visible(self.search, state.authenticated);
+        if !state.authenticated {
+            self.search_open = false;
+        }
+        ui.set_visible(self.search, state.authenticated && self.search_open);
         ui.set_visible(self.menu, state.authenticated && state.sidebar.is_some());
         ui.set_enabled(self.menu, !state.busy);
         let ordered = keep_order(&self.order, &state.conversations);
@@ -110,7 +152,11 @@ impl Roster {
             .iter()
             .map(|conversation| conversation.id.clone())
             .collect();
-        let query = ui.text(self.search_field).trim().to_lowercase();
+        let query = if self.search_open {
+            ui.text(self.search_field).trim().to_lowercase()
+        } else {
+            String::new()
+        };
         let mut rows = roster_entries(ordered, &query, state.sidebar.as_ref());
         let pinned = if query.is_empty() {
             promoted_pins(&mut rows)
@@ -171,12 +217,33 @@ impl Roster {
         }
     }
 
-    pub(crate) fn focus_search(&self, ui: &mut Ui<Msg>) {
+    pub(crate) fn focus_search(&mut self, ui: &mut Ui<Msg>) {
+        self.search_open = true;
+        ui.set_visible(self.search, true);
         if ui.is_visible(self.search_field) {
             ui.focus(self.search_field);
             let length = ui.text(self.search_field).len();
             ui.select_text(self.search_field, 0..length);
         }
+    }
+
+    pub(crate) fn close_search(&mut self, ui: &mut Ui<Msg>, state: &AppState) {
+        self.search_open = false;
+        ui.set_text(self.search_field, "");
+        self.render(ui, state);
+    }
+
+    pub(crate) fn drag_region(&self, ui: &mut Ui<Msg>) -> Option<Rect> {
+        if !ui.is_visible(self.panel) {
+            return None;
+        }
+        let r = ui.rect(self.header);
+        Some(Rect::new(
+            r.x + ui.px(72),
+            r.y,
+            (r.w - ui.px(160)).max(0),
+            r.h,
+        ))
     }
 
     fn render_pins(&mut self, ui: &mut Ui<Msg>, state: &AppState, pinned: Vec<Conversation>) {

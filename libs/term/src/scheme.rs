@@ -1,5 +1,5 @@
 //! Colour schemes: the 16 ANSI colours plus the terminal's own colours, with the vibeOS
-//! "Lagoon" dark and light presets. Palette entries 16–255 are the standard xterm cube and
+//! Stone and Paper presets. Palette entries 16–255 are the standard xterm cube and
 //! grey ramp.
 
 use vibe_gfx::Color;
@@ -27,15 +27,15 @@ pub struct Scheme {
 }
 
 impl Scheme {
-    /// Lagoon dark: deep grey-green background, teal accent `#2EBBAA`.
+    /// Stone: the desktop's neutral dark background and foreground.
     pub const fn dark() -> Scheme {
         Scheme {
-            fg: Color::hex(0xD3DEDA),
-            bg: Color::hex(0x172120),
-            cursor: Color::hex(0x2EBBAA),
-            cursor_text: Color::hex(0x0E1615),
-            selection: Color::hex(0x2B514C),
-            scrollbar: Color::hex(0x56706A),
+            fg: Color::hex(0xF5F5F5),
+            bg: Color::hex(0x121212),
+            cursor: Color::hex(0xF5F5F5),
+            cursor_text: Color::hex(0x121212),
+            selection: Color::hex(0x3B3B3B),
+            scrollbar: Color::hex(0x666666),
             ansi: [
                 Color::hex(0x34413E), // black
                 Color::hex(0xE8716C), // red
@@ -57,15 +57,15 @@ impl Scheme {
         }
     }
 
-    /// Lagoon light: pale grey-green background, teal accent `#0C877C`.
+    /// Paper: the desktop's neutral light background and foreground.
     pub const fn light() -> Scheme {
         Scheme {
-            fg: Color::hex(0x1E2A27),
-            bg: Color::hex(0xF5F8F7),
-            cursor: Color::hex(0x0C877C),
-            cursor_text: Color::hex(0xFFFFFF),
-            selection: Color::hex(0xC3E4DF),
-            scrollbar: Color::hex(0xA3B3AE),
+            fg: Color::hex(0x1C1C1C),
+            bg: Color::hex(0xFCFCFC),
+            cursor: Color::hex(0x1C1C1C),
+            cursor_text: Color::hex(0xFCFCFC),
+            selection: Color::hex(0xD6D6D6),
+            scrollbar: Color::hex(0xA7A7A7),
             ansi: [
                 Color::hex(0x1E2A27), // black
                 Color::hex(0xC0362F), // red

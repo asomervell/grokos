@@ -62,6 +62,8 @@ pub struct WindowOptions {
     pub resizable: bool,
     /// Centre it instead of cascading.
     pub centered: bool,
+    /// Extend content behind native controls, omitting the separate title strip.
+    pub integrated_titlebar: bool,
     /// Normal, dialog or utility window.
     pub kind: WindowKind,
     /// Parent window id for dialogs (0 = none).
@@ -85,11 +87,18 @@ impl WindowOptions {
             max_height: 0,
             resizable: true,
             centered: false,
+            integrated_titlebar: false,
             kind: WindowKind::Normal,
             parent: 0,
             app_name: String::from(title),
             icon: None,
         }
+    }
+
+    /// Draw native traffic-light controls over the client header instead of a title strip.
+    pub fn integrated_titlebar(mut self) -> Self {
+        self.integrated_titlebar = true;
+        self
     }
 
     /// The app's name and icon (taskbar, switcher).
@@ -341,6 +350,9 @@ impl Connection {
         }
         if o.centered {
             flags = flags.with(WindowFlags::CENTERED);
+        }
+        if o.integrated_titlebar {
+            flags = flags.with(WindowFlags::INTEGRATED_TITLEBAR);
         }
         let mut title = o.title.clone();
         if title.len() > vibe_proto::MAX_TITLE {

@@ -307,7 +307,7 @@ fn replies() {
     let r = String::from_utf8(t.take_replies()).unwrap();
     assert_eq!(
         r,
-        "\x1b[?2004;1$y\x1b[?1000;2$y\x1b[4;2$y\x1b]11;rgb:1717/2121/2020\x1b\\"
+        "\x1b[?2004;1$y\x1b[?1000;2$y\x1b[4;2$y\x1b]11;rgb:1212/1212/1212\x1b\\"
     );
     // Bounded if never collected.
     for _ in 0..100_000 {
@@ -714,6 +714,24 @@ fn split_feeds_give_identical_screens() {
 }
 
 // ---- rendering: damage correctness -------------------------------------------------------------
+
+#[test]
+fn default_terminal_backgrounds_follow_stone_and_paper() {
+    for (scheme, background) in [
+        (Scheme::dark(), vibe_gfx::Color::hex(0x121212)),
+        (Scheme::light(), vibe_gfx::Color::hex(0xFCFCFC)),
+    ] {
+        let mut h = Harness::new(20, 4, Config { scheme, ..Config::default() });
+        h.check("themed terminal");
+        assert_eq!(h.s_inc.pixel(0, 0), Some(background.0), "terminal padding");
+        let size = h.s_inc.size();
+        assert_eq!(
+            h.s_inc.pixel(size.w - 1, size.h - 1),
+            Some(background.0),
+            "unused terminal surface must use its theme background"
+        );
+    }
+}
 
 /// Paints `t` incrementally into its surface and a twin with a full repaint, and checks
 /// that the pixels are identical and the damage covers every changed pixel.

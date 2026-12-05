@@ -46,6 +46,7 @@ pub(crate) enum Msg {
     Roster(crate::roster::RosterAction),
     ClockChanged(i32, bool),
     FocusSearch,
+    CloseSearch,
     ToggleSidebar,
     ToggleDetails,
     CloseDetails,
@@ -176,6 +177,9 @@ impl<B: Backend + 'static> Client<B> {
     fn update_controls(&self, ui: &mut Ui<Msg>) {
         let selected = self.state.selected_conversation.is_some();
         ui.set_visible(self.chat.landing, !self.state.authenticated);
+        // The production API does not supply privacy metadata. Only the offline
+        // fixture is known private; do not imply privacy for unknown accounts.
+        ui.set_visible(self.chat.privacy, selected && self.state.demo);
         ui.set_visible(self.chat.composer_card, selected);
         ui.set_enabled(self.chat.login, !self.state.busy);
         ui.set_enabled(self.chat.composer, self.can_compose());
@@ -196,6 +200,55 @@ impl<B: Backend + 'static> Client<B> {
             self.chat.sidebar_toggle,
             !sidebar || ui.size().w < ui.px(BOTH_PANES_WIDTH),
         );
+        self.sync_drag_regions(ui);
+    }
+
+    fn sync_drag_regions(&self, ui: &mut Ui<Msg>) {
+        let mut regions = alloc::vec::Vec::new();
+        if !ui.modal_open() {
+            if let Some(region) = self.roster.drag_region(ui) {
+                regions.push(region);
+            }
+            let header = ui.rect(self.chat.header);
+            let center = ui.rect(self.chat.header_center);
+            let left = header.x + ui.px(120);
+            let right = header.right() - ui.px(120);
+            if center.x > left {
+                regions.push(vibe_ui::Rect::new(
+                    left,
+                    header.y,
+                    center.x - left,
+                    header.h,
+                ));
+            }
+            if right > center.right() {
+                regions.push(vibe_ui::Rect::new(
+                    center.right(),
+                    header.y,
+                    right - center.right(),
+                    header.h,
+                ));
+            }
+        }
+        let scale = ui.scale();
+        let logical: alloc::vec::Vec<_> = regions
+            .iter()
+            .map(|r| {
+                vibe_ui::Rect::new(
+                    scale.logical(r.x),
+                    scale.logical(r.y),
+                    scale.logical(r.w),
+                    scale.logical(r.h),
+                )
+            })
+            .collect();
+        if let Err(error) = self.cx.set_window_drag_regions(&logical) {
+            show_message(
+                ui,
+                self.chat.status,
+                &format!("Cannot update window dragging: {error}"),
+            );
+        }
     }
 
     fn dispatch(&mut self, ui: &mut Ui<Msg>, command: Command) {
@@ -261,7 +314,6 @@ impl<B: Backend + 'static> Client<B> {
             |item| crate::roster::display_title(&item.title),
         );
         ui.set_text(self.chat.title, &title);
-        ui.set_visible(self.chat.demo, state.demo);
         self.chat.avatar = conversation
             .map(crate::avatar::Avatar::for_bot)
             .unwrap_or_default();
@@ -531,6 +583,7 @@ impl<B: Backend + 'static> App for Client<B> {
                 }
             }
             Msg::SearchChanged => self.roster.render(ui, &self.state),
+            Msg::CloseSearch => self.roster.close_search(ui, &self.state),
             Msg::Roster(action) => match self.roster.action(ui, &self.state, action) {
                 Ok(Some(command))
                     if self.ready()
@@ -571,8 +624,14 @@ impl<B: Backend + 'static> App for Client<B> {
             }
             Msg::CloseDetails => self.details_visible(ui, false),
             Msg::DetailsTab(index) => self.details.set_tab(ui, index, &self.state),
-            Msg::OpenPreferences => self.preferences.open(ui, self.state.authenticated),
-            Msg::ClosePreferences => self.preferences.close(ui),
+            Msg::OpenPreferences => {
+                self.preferences.open(ui, self.state.authenticated);
+                self.sync_drag_regions(ui);
+            }
+            Msg::ClosePreferences => {
+                self.preferences.close(ui);
+                self.sync_drag_regions(ui);
+            }
             Msg::PreferencesSection(index) => self.preferences.select_section(ui, index),
             Msg::SetCtrlEnterOnly(value) => {
                 let result = self.preferences.set_ctrl_enter_only(value);
@@ -684,6 +743,7 @@ pub fn run<B: Backend + 'static>(backend: B) -> i32 {
     vibe_app::run(
         WindowOptions::new("Grok Bot", 1120, 730)
             .min_size(665, 420)
+            .integrated_titlebar()
             .app("Grok Bot", Icon::Grok),
         move |ui, context| Client::new(ui, context, backend),
     )

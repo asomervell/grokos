@@ -9,7 +9,7 @@ use vibe_proto::{Event, WindowKind, WindowStates};
 use crate::engine::{Engine, Grab};
 use crate::look::{ease_out, lerp_rect, progress, scale_rect};
 use crate::shell::L_ANIM_MS;
-use crate::window::{decor_for, frame_for, Anim, AnimKind, GeoAnim, Mode, Window};
+use crate::window::{frame_for, Anim, AnimKind, GeoAnim, Mode, Window};
 use crate::ClientId;
 
 /// Animation lengths (ms).
@@ -135,7 +135,7 @@ impl Engine {
             return;
         }
         let f = Engine::target_frame(w);
-        let c = crate::window::content_of(f, decor_for(w.mode, &look));
+        let c = crate::window::content_of(f, w.decor(&look));
         let size = Size::new(c.w.max(1), c.h.max(1));
         let states = w.states(focus == Some(w.id));
         let mask = !WindowStates::FOCUSED;
@@ -157,9 +157,8 @@ impl Engine {
     }
 
     /// Initial frame of a new window with content size `content`.
-    pub(crate) fn place(&self, content: Size, kind: WindowKind, parent: Option<u32>, centered: bool) -> Rect {
+    pub(crate) fn place(&self, content: Size, kind: WindowKind, parent: Option<u32>, centered: bool, d: crate::window::Decor) -> Rect {
         let work = self.work_area();
-        let d = decor_for(Mode::Normal, &self.look);
         let px = |v: i32| self.look.px(v);
         let fs = frame_for(content, d);
         let fs = Size::new(fs.w.min(work.w - px(16)).max(1), fs.h.min(work.h - px(16)).max(1));

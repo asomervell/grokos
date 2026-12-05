@@ -342,8 +342,10 @@ impl WindowFlags {
     pub const CENTERED: WindowFlags = WindowFlags(2);
     /// Do not show the window in the taskbar / window switcher.
     pub const SKIP_TASKBAR: WindowFlags = WindowFlags(4);
+    /// Client content extends beneath native window controls, without a separate title strip.
+    pub const INTEGRATED_TITLEBAR: WindowFlags = WindowFlags(8);
     /// Bits the compositor understands; others are ignored.
-    pub const ALL: u32 = 7;
+    pub const ALL: u32 = 15;
 
     /// True if every bit of `f` is set.
     pub const fn has(self, f: WindowFlags) -> bool {
@@ -918,6 +920,13 @@ pub enum Request {
         /// Content height.
         height: u32,
     },
+    /// Declares client header areas that use native window dragging.
+    SetWindowDragRegions {
+        /// Client-owned window id.
+        window: u32,
+        /// Up to 16 rectangles in content pixels that act as native drag handles.
+        regions: Vec<Rect>,
+    },
     /// Overrides this client's native window decoration colors; `None` restores the
     /// desktop palette. Does not alter window geometry or input handling.
     SetWindowPalette {
@@ -1469,6 +1478,13 @@ impl Request {
                 w.u8(17);
                 setting.encode(&mut w)?;
             }
+            Request::SetWindowDragRegions { window, regions } => {
+                if regions.len() > 16 { return Err(EncodeError::TooLong); }
+                w.u8(21);
+                w.u32(*window);
+                w.u8(regions.len() as u8);
+                for r in regions { w.i32(r.x); w.i32(r.y); w.i32(r.w); w.i32(r.h); }
+            }
             Request::SetWindowPalette { window, palette } => {
                 if palette.is_some_and(|p| !p.is_opaque()) {
                     return Err(EncodeError::BadValue);
@@ -1591,6 +1607,14 @@ impl Request {
                     None
                 };
                 Request::SetWindowPalette { window, palette }
+            }
+            21 => {
+                let window = r.u32()?;
+                let count = r.u8()? as usize;
+                if count > 16 { return Err(DecodeError::BadValue); }
+                let mut regions = Vec::with_capacity(count);
+                for _ in 0..count { regions.push(Rect::new(r.i32()?, r.i32()?, r.i32()?, r.i32()?)); }
+                Request::SetWindowDragRegions { window, regions }
             }
             op => return Err(DecodeError::UnknownOpcode(op)),
         };

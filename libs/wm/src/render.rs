@@ -52,8 +52,10 @@ fn draw_body(c: &mut Canvas<'_>, w: &Window, at: Point, look: &Look, corner: &[u
     let rc = if d.radius > 0 { corner_r.min(content.w / 2).min(content.h / 2).max(0) } else { 0 };
     let px = &w.pixels;
     let shown = Rect::new(content.x, content.y, px.width(), px.height()).intersect(&content);
+    let top_rc = if w.integrated_titlebar { rc } else { 0 };
     let parts = [
-        Rect::new(content.x, content.y, content.w, content.h - rc),
+        Rect::new(content.x, content.y + top_rc, content.w, content.h - rc - top_rc),
+        Rect::new(content.x + top_rc, content.y, content.w - 2 * top_rc, top_rc),
         Rect::new(content.x + rc, content.bottom() - rc, content.w - 2 * rc, rc),
     ];
     let bg = look.content_bg;
@@ -74,12 +76,13 @@ fn draw_body(c: &mut Canvas<'_>, w: &Window, at: Point, look: &Look, corner: &[u
     }
     c.set_clip(clip);
     if rc > 0 {
-        let y0 = content.bottom() - rc;
+        for (top, y0) in [(false, content.bottom() - rc), (true, content.y)] {
+        if top && top_rc == 0 { continue; }
         for (right, x0) in [(false, content.x), (true, content.right() - rc)] {
             let sq = Rect::new(x0, y0, rc, rc).intersect(&clip);
             for y in sq.y..sq.bottom() {
                 for x in sq.x..sq.right() {
-                    let (lx, ly) = (x - x0, y - y0);
+                    let (lx, ly) = (x - x0, if top { rc - 1 - (y - y0) } else { y - y0 });
                     let lx = if right { rc - 1 - lx } else { lx };
                     let cov = corner.get((ly * corner_r + lx) as usize).copied().unwrap_or(0) as u32;
                     if cov == 0 {
@@ -97,9 +100,14 @@ fn draw_body(c: &mut Canvas<'_>, w: &Window, at: Point, look: &Look, corner: &[u
             }
         }
     }
-    if d.border > 0 {
+    }
+    if w.integrated_titlebar {
+        c.set_clip(clip);
+        c.blit(&w.title_cache.view(), w.title_cache.bounds(), at, BlitMode::Over);
+    }
+    if d.border > 0 || (w.integrated_titlebar && d.radius > 0) {
         c.set_clip(clip.intersect(&Rect::new(f.x, f.y + d.title, f.w, f.h - d.title)));
-        c.stroke_rounded_rect(f, d.radius as f32, d.border as f32, look.border);
+        c.stroke_rounded_rect(f, d.radius as f32, look.line as f32, w.title_palette.map_or(look.border, |p| Color(p.border)));
         c.set_clip(clip);
     }
 }

@@ -78,6 +78,9 @@ pub enum Icon {
     Chat,
     Paperclip,
     Grok,
+    Monitor,
+    Shield,
+    ChartBars,
 }
 
 impl Icon {
@@ -137,6 +140,9 @@ impl Icon {
         Icon::Chat,
         Icon::Paperclip,
         Icon::Grok,
+        Icon::Monitor,
+        Icon::Shield,
+        Icon::ChartBars,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -196,6 +202,9 @@ impl Icon {
         "chat",
         "paperclip",
         "grok",
+        "monitor",
+        "shield",
+        "chart-bars",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
@@ -265,6 +274,31 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
     use Icon::*;
     match icon {
         Grok => {} // Branded raster artwork is drawn by IconCache.
+        Monitor => {
+            let mut screen = p();
+            screen.rounded_rect(3.0, 3.5, 18.0, 13.0, 1.8);
+            stroke(ops, screen);
+            stroke(ops, polyline(&[(12.0, 16.5), (12.0, 20.5)]));
+            stroke(ops, polyline(&[(7.5, 20.5), (16.5, 20.5)]));
+        }
+        Shield => {
+            let mut shield = p();
+            shield
+                .move_to(12.0, 3.0)
+                .quad_to(16.0, 5.5, 20.0, 5.5)
+                .line_to(19.0, 13.0)
+                .quad_to(18.0, 18.0, 12.0, 21.0)
+                .quad_to(6.0, 18.0, 5.0, 13.0)
+                .line_to(4.0, 5.5)
+                .quad_to(8.0, 5.5, 12.0, 3.0)
+                .close();
+            stroke(ops, shield);
+        }
+        ChartBars => {
+            for (x, top) in [(5.0, 12.0), (12.0, 4.0), (19.0, 8.0)] {
+                stroke(ops, polyline(&[(x, top), (x, 21.0)]));
+            }
+        }
         Folder => {
             let mut a = p();
             a.move_to(3.0, 7.0)

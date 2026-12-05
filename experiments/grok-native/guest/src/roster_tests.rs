@@ -177,6 +177,7 @@ fn prominent_pins_open_by_id_and_extra_pins_remain_searchable() {
         matches!(ui.next_message(), Some(Msg::Roster(RosterAction::OpenPinned(id))) if id == conversations[2].id)
     );
 
+    roster.focus_search(&mut ui);
     ui.set_text(roster.search_field, "supa");
     roster.render(&mut ui, &state);
     assert!(!ui.is_visible(roster.pinned_row));
@@ -447,7 +448,8 @@ fn sign_out_clears_search_and_private_roster_rows() {
         ..Default::default()
     };
     roster.render(&mut ui, &state);
-    ui.load_text(roster.search_field, "Private".into());
+    roster.focus_search(&mut ui);
+    ui.set_text(roster.search_field, "Private");
     roster.render(&mut ui, &state);
     assert!(!roster.rows.is_empty());
     roster.render(&mut ui, &AppState::default());
@@ -457,4 +459,57 @@ fn sign_out_clears_search_and_private_roster_rows() {
     assert!(roster.order.is_empty());
     assert!(!ui.is_visible(roster.search));
     assert!(!ui.is_visible(roster.list));
+}
+
+#[test]
+fn search_is_revealed_on_demand_and_close_restores_unfiltered_bots() {
+    let (mut ui, mut roster) = roster_window(400);
+    let conversations: Vec<_> = ["Chief", "Sam", "Rando", "Sketch", "Pixel"]
+        .iter()
+        .map(|name| Conversation {
+            id: serde_json::json!([name, "session"]).to_string(),
+            title: (*name).into(),
+            ..Conversation::default()
+        })
+        .collect();
+    let state = AppState {
+        authenticated: true,
+        conversations: conversations.clone(),
+        sidebar: Some(SidebarSettings {
+            pinned_agent_ids: ["Chief", "Sam", "Rando"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            sections: Vec::new(),
+        }),
+        ..AppState::default()
+    };
+    roster.render(&mut ui, &state);
+    assert!(!ui.is_visible(roster.search));
+    let initial_rows = roster.rows.clone();
+    let initial_pins = roster.pinned.clone();
+    assert_eq!(initial_pins.len(), 3);
+    roster.focus_search(&mut ui);
+    assert!(ui.is_visible(roster.search));
+    assert_eq!(ui.focused(), Some(roster.search_field));
+    ui.set_text(roster.search_field, "ske");
+    roster.render(&mut ui, &state);
+    assert!(roster.pinned.is_empty());
+    assert_eq!(
+        roster
+            .rows
+            .iter()
+            .filter_map(Entry::conversation_id)
+            .collect::<Vec<_>>(),
+        vec![conversations[3].id.as_str()]
+    );
+    roster.close_search(&mut ui, &state);
+    assert!(!ui.is_visible(roster.search));
+    assert_eq!(ui.text(roster.search_field), "");
+    assert_eq!(roster.rows, initial_rows);
+    assert_eq!(roster.pinned, initial_pins);
+    assert!(ui.is_visible(roster.pinned_row));
+    roster.focus_search(&mut ui);
+    assert_eq!(ui.text(roster.search_field), "");
+    assert_eq!(roster.rows, initial_rows);
 }

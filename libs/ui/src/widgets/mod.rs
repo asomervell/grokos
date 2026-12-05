@@ -111,6 +111,8 @@ pub enum PanelStyle {
     Window,
     /// A raised card: surface colour, hairline border, large radius.
     Card,
+    /// A rounded modal shell using the window background and card border.
+    Modal,
     /// A rounded message surface, using the accent for outgoing messages.
     Bubble {
         /// Uses the accent fill when this message was sent by the user.
@@ -184,8 +186,13 @@ impl Panel {
             PanelStyle::None => {}
             PanelStyle::Window => p.c.fill_rect(r, c.bg),
             PanelStyle::Fill(col) => p.c.fill_rect(r, col),
-            PanelStyle::Card => {
-                let (fill, border) = (c.surface, c.border);
+            PanelStyle::Card | PanelStyle::Modal => {
+                let fill = if self.style == PanelStyle::Modal {
+                    c.bg
+                } else {
+                    c.surface
+                };
+                let border = c.border;
                 p.panel(r, p.t.radius_large, fill, border);
             }
             PanelStyle::Bubble { outgoing } => {
