@@ -29,6 +29,8 @@ pub(crate) struct Avatar {
 struct BotColor {
     light: Color,
     dark: Color,
+    bubble_light: Color,
+    bubble_dark: Color,
 }
 
 impl Avatar {
@@ -46,6 +48,16 @@ impl Avatar {
     pub(crate) fn accent_color(&self, dark: bool) -> Option<Color> {
         self.color
             .map(|palette| if dark { palette.dark } else { palette.light })
+    }
+
+    pub(crate) fn user_bubble_color(&self, dark: bool) -> Option<Color> {
+        self.color.map(|palette| {
+            if dark {
+                palette.bubble_dark
+            } else {
+                palette.bubble_light
+            }
+        })
     }
 
     pub(crate) fn draw_widget(&self, ui: &mut Ui<Msg>, canvas: WidgetId, selected: bool) {
@@ -208,39 +220,34 @@ impl Shape {
 }
 
 fn avatar_color(token: &str) -> Option<BotColor> {
-    // Match the service's fixed light/dark colors for the saved preference.
-    let (light, dark) = match token {
-        "black" => (0x000000, 0xFFFFFF),
-        "brown" => (0xA27952, 0x855C36),
-        "red" => (0xFF3E51, 0xE02135),
-        "orange" => (0xFF781C, 0xFF6700),
-        "yellow" => (0xFFAF38, 0xFF9800),
-        "lemon" => (0xFFD400, 0xFFD400),
-        "green" => (0x00C972, 0x009957),
-        "cyan" => (0x1CC3B0, 0x00A592),
-        "blue" => (0x2A92FE, 0x0E74E0),
-        "violet" => (0xA97EFE, 0x804EE0),
-        "magenta" => (0xFF5EB1, 0xE02A88),
-        "gray" => (0x959595, 0x777777),
+    // Canonical Grok role fills: avatars use the bright fill; outgoing bubbles
+    // use the darker role fill (or its hover fill in the light appearance).
+    let (light, dark, bubble_light, bubble_dark) = match token {
+        "black" => (0x000000, 0xFFFFFF, 0x1C1C1C, 0x3B3B3B),
+        "brown" => (0xA06B39, 0xA16B39, 0x86592E, 0x8C5D31),
+        "red" => (0xFB2B3E, 0xFC2C3E, 0xC82532, 0xCF2B35),
+        "orange" => (0xFD690F, 0xF9670E, 0xD2550A, 0xCD5309),
+        "yellow" => (0xF59312, 0xF69412, 0xC2730B, 0xC8770C),
+        "lemon" => (0xFFD400, 0xFFD400, 0xFFD400, 0xFFD400),
+        "green" => (0x14C16F, 0x14C370, 0x0D9655, 0x0E9F5A),
+        "cyan" | "teal" => (0x13B7A2, 0x13B8A3, 0x0D9381, 0x0E9886),
+        "blue" => (0x1E86FC, 0x1884FC, 0x126FD4, 0x116DD2),
+        "violet" | "purple" => (0x8F59F9, 0x905AFB, 0x7442D1, 0x7845D7),
+        "magenta" => (0xF93498, 0xFB3499, 0xC82779, 0xCF297E),
+        "gray" => (0x959595, 0x777777, 0x959595, 0x777777),
         _ => return None,
     };
     Some(BotColor {
         light: Color::hex(light),
         dark: Color::hex(dark),
+        bubble_light: Color::hex(bubble_light),
+        bubble_dark: Color::hex(bubble_dark),
     })
 }
 
 fn brightness(color: Color) -> u32 {
     let squared = |value: u8| u32::from(value).pow(2);
     2126 * squared(color.r()) + 7152 * squared(color.g()) + 722 * squared(color.b())
-}
-
-pub(crate) fn contrasting_ink(color: Color) -> Color {
-    if brightness(color) >= 255 * 255 * 1800 {
-        Color::BLACK
-    } else {
-        Color::WHITE
-    }
 }
 
 fn eye_ink(color: Color) -> Color {
@@ -267,12 +274,31 @@ mod tests {
         assert_eq!(
             avatar.color,
             Some(BotColor {
-                light: Color::hex(0xA27952),
-                dark: Color::hex(0x855C36)
+                light: Color::hex(0xA06B39),
+                dark: Color::hex(0xA16B39),
+                bubble_light: Color::hex(0x86592E),
+                bubble_dark: Color::hex(0x8C5D31),
             })
         );
-        assert_eq!(avatar.accent_color(false), Some(Color::hex(0xA27952)));
-        assert_eq!(avatar.accent_color(true), Some(Color::hex(0x855C36)));
+        assert_eq!(avatar.accent_color(false), Some(Color::hex(0xA06B39)));
+        assert_eq!(avatar.accent_color(true), Some(Color::hex(0xA16B39)));
+    }
+
+    #[test]
+    fn outgoing_role_fill_is_independent_from_bright_avatar_fill() {
+        let brown = Avatar::from_appearance(&BotAvatar {
+            shape: None,
+            color: Some("brown".into()),
+        });
+        assert_eq!(brown.user_bubble_color(false), Some(Color::hex(0x86592E)));
+        assert_eq!(brown.user_bubble_color(true), Some(Color::hex(0x8C5D31)));
+        let chief = Avatar::from_appearance(&BotAvatar {
+            shape: None,
+            color: Some("black".into()),
+        });
+        assert_eq!(chief.accent_color(true), Some(Color::WHITE));
+        assert_eq!(chief.user_bubble_color(true), Some(Color::hex(0x3B3B3B)));
+        assert_eq!(chief.user_bubble_color(false), Some(Color::hex(0x1C1C1C)));
     }
 
     #[test]
@@ -284,11 +310,7 @@ mod tests {
         assert_eq!(avatar.shape, Shape::Rounded);
         assert_eq!(avatar.color, None);
         assert_eq!(avatar_color("#+12345"), None);
-        assert_eq!(contrasting_ink(Color::BLACK), Color::WHITE);
-        assert_eq!(contrasting_ink(Color::WHITE), Color::BLACK);
-        let dark_brown = Color::hex(0x855C36);
-        assert_eq!(contrasting_ink(dark_brown), Color::WHITE);
-        assert_eq!(eye_ink(dark_brown), Color::BLACK);
+        assert_eq!(eye_ink(Color::hex(0xA16B39)), Color::BLACK);
     }
 
     #[test]
@@ -315,9 +337,9 @@ mod tests {
         });
         avatar.paint(&mut paint, 48, false);
         assert_eq!(surface.pixels()[0], Color::TRANSPARENT.0);
-        assert_eq!(surface.pixels()[34 * 48 + 24], Color::hex(0xA27952).0);
+        assert_eq!(surface.pixels()[34 * 48 + 24], Color::hex(0xA06B39).0);
         assert_eq!(surface.pixels()[24 * 48 + 19], Color::BLACK.0);
         assert_eq!(surface.pixels()[22 * 48 + 28], Color::BLACK.0);
-        assert_eq!(surface.pixels()[24 * 48 + 24], Color::hex(0xA27952).0);
+        assert_eq!(surface.pixels()[24 * 48 + 24], Color::hex(0xA06B39).0);
     }
 }

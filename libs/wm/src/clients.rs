@@ -116,6 +116,25 @@ impl Engine {
                     self.dirty_switcher_win(id);
                 }
             }
+            Request::SetWindowPalette { window, palette } => {
+                let Some(i) = self.idx_of(client, window) else {
+                    return self.protocol_error(client, ErrorCode::BadWindow, window);
+                };
+                if palette.is_some_and(|p| !p.is_opaque()) {
+                    return self.protocol_error(client, ErrorCode::BadValue, window);
+                }
+                if self.wins[i].title_palette != palette {
+                    self.wins[i].title_palette = palette;
+                    self.wins[i].title_dirty = true;
+                    self.wins[i].snap_dirty = true;
+                    let f = self.wins[i].frame;
+                    if self.wins[i].drawn() {
+                        self.damage.add(Rect::new(f.x, f.y, f.w, self.look.title_h));
+                    }
+                    let id = self.wins[i].id;
+                    self.dirty_switcher_win(id);
+                }
+            }
             Request::SetSizeLimits { window, min_width, min_height, max_width, max_height } => {
                 let Some(i) = self.idx_of(client, window) else {
                     return self.protocol_error(client, ErrorCode::BadWindow, window);
@@ -266,6 +285,7 @@ impl Engine {
             resizable: flags.has(WindowFlags::RESIZABLE),
             skip_taskbar: flags.has(WindowFlags::SKIP_TASKBAR),
             title,
+            title_palette: None,
             icon,
             frame: Rect::EMPTY,
             restore: Rect::EMPTY,

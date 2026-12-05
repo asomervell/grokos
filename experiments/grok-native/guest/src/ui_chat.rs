@@ -103,7 +103,7 @@ impl Chat {
                 .align_items(Align::Center)
                 .bind(&mut self.landing)
                 .children(|b| {
-                    b.icon(Icon::Chat, 44);
+                    b.icon(Icon::Grok, 44);
                     b.title("Grok Bot");
                     b.button("Sign in")
                         .primary()

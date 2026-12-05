@@ -4,6 +4,10 @@
 and opens Grok. The installed app needs no Python, Homebrew, or separate VM setup.
 The supported host floor is macOS 13 on Apple Silicon.
 
+`grok-bot.icns` is the unmodified original Grok Bot macOS icon. Packaging copies
+it directly, preserving every included resolution. The icon remains a third-party
+brand asset; see `assets/brand/NOTICE.md` for provenance and rights.
+
 Build on a Mac with the Command Line Tools:
 
 ```sh

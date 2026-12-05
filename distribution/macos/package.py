@@ -192,20 +192,12 @@ def bundle_info(executable, identifier, version, accessory=False):
 
 
 def make_icon(build):
-    tool = build / "make-icon"
-    run("xcrun", "clang", "-arch", "arm64", "-mmacosx-version-min=" + MINIMUM_MACOS,
-        "-Os", "-fobjc-arc", "-ffile-prefix-map=" + str(ROOT) + "=/src", "-framework", "Cocoa",
-        HERE / "launcher/icon.m", "-o", tool)
-    iconset = build / "GrokOS.iconset"
-    iconset.mkdir()
-    full = build / "icon.png"
-    run(tool, full)
-    for size in (16, 32, 128, 256, 512):
-        for scale in (1, 2):
-            target = iconset / f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
-            run("sips", "-z", size * scale, size * scale, full, "--out", target, capture_output=True)
+    source = HERE / "launcher/grok-bot.icns"
+    data = source.read_bytes()
+    if data[:4] != b"icns" or int.from_bytes(data[4:8], "big") != len(data):
+        raise ValueError("The original Grok Bot app icon is not a valid ICNS container")
     icon = build / "GrokOS.icns"
-    run("iconutil", "-c", "icns", iconset, "-o", icon)
+    shutil.copyfile(source, icon)
     return icon
 
 

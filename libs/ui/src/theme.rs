@@ -1,7 +1,7 @@
 //! [`Theme`]: colours, metrics and fonts, with the vibeOS light and dark presets.
 //!
-//! Subtract Paper and Stone share softly rounded controls, monochrome accents, hairline
-//! borders, and a small leading accent bar on selected rows.
+//! Light and dark surfaces share softly rounded controls and hairline borders. Sidebar
+//! backgrounds have their own role so navigation never changes the conversation bubbles.
 
 use alloc::boxed::Box;
 
@@ -35,6 +35,14 @@ pub struct Palette {
     pub surface: Color,
     /// Toolbars and status bars (slightly different from `bg`).
     pub chrome: Color,
+    /// Navigation panes, independently coloured from cards and message bubbles.
+    pub sidebar: Color,
+    /// Hairline separating navigation from the main workspace.
+    pub sidebar_border: Color,
+    /// Top of an incoming conversation bubble's subtle vertical fill.
+    pub bubble_top: Color,
+    /// Bottom of an incoming conversation bubble's subtle vertical fill.
+    pub bubble_bottom: Color,
     /// Background of text inputs.
     pub input: Color,
     /// Secondary button / neutral control fill.
@@ -142,7 +150,11 @@ impl Scale {
     /// [`Scale::px`] for fractional lengths (radii, stroke widths, font sizes).
     #[inline]
     pub fn pxf(self, v: f32) -> f32 {
-        if self.0 == 100 { v } else { v * self.0 as f32 / 100.0 }
+        if self.0 == 100 {
+            v
+        } else {
+            v * self.0 as f32 / 100.0
+        }
     }
 
     /// Physical pixels back to logical units (rounded).
@@ -212,10 +224,10 @@ pub struct Theme {
     pub icon_size: i32,
 }
 
-/// Subtract Paper's ink accent.
-pub const ACCENT_LIGHT: Color = Color::hex(0x181817);
-/// Subtract Stone's ivory accent.
-pub const ACCENT_DARK: Color = Color::hex(0xF6F5F0);
+/// Grok's light-mode foreground accent.
+pub const ACCENT_LIGHT: Color = Color::hex(0x1C1C1C);
+/// Grok's dark-mode foreground accent.
+pub const ACCENT_DARK: Color = Color::hex(0xF5F5F5);
 
 impl Theme {
     fn metrics(dark: bool, colors: Palette, fonts: Fonts) -> Theme {
@@ -278,23 +290,27 @@ impl Theme {
         self.scale.line()
     }
 
-    /// The Subtract Paper preset, using the light palette in Subtract's palette.json.
+    /// The light native palette, matching the macOS Grok surfaces.
     pub fn light(fonts: Fonts) -> Theme {
-        let bg = Color::hex(0xF7F6F2);
-        let secondary = Color::hex(0xF0EFE9);
+        let bg = Color::hex(0xFCFCFC);
+        let secondary = Color::hex(0xFCFCFC);
         let component = Color::hex(0xFFFFFF);
-        let muted = Color::hex(0x73716C);
+        let muted = Color::hex(0x656565);
         let danger = Color::hex(0xFB2C36);
         let colors = Palette {
             bg,
-            surface: Color::hex(0xFCFCFA),
+            surface: component,
             chrome: secondary,
-            input: component,
-            control: component,
-            control_hover: component.lerp(Color::BLACK, 13),
-            control_pressed: component.lerp(Color::BLACK, 28),
-            border: Color::hex(0xE5E4DE),
-            border_strong: Color::hex(0xD6D4CC),
+            sidebar: Color::hex(0xF5F5F5),
+            sidebar_border: Color::hex(0xE4E4E4),
+            bubble_top: Color::hex(0xF2F2F2),
+            bubble_bottom: Color::hex(0xEFEFEF),
+            input: Color::hex(0xF1F1F1),
+            control: Color::hex(0xF1F1F1),
+            control_hover: Color::hex(0xE8E8E8),
+            control_pressed: Color::hex(0xD6D6D6),
+            border: Color::hex(0xE4E4E4),
+            border_strong: Color::hex(0xC9C9C9),
             text: ACCENT_LIGHT,
             text_dim: muted,
             text_disabled: muted.lerp(bg, 120),
@@ -302,7 +318,7 @@ impl Theme {
             accent_hover: ACCENT_LIGHT.lerp(Color::WHITE, 26),
             accent_pressed: ACCENT_LIGHT.lerp(Color::WHITE, 56),
             on_accent: bg,
-            accent_soft: secondary,
+            accent_soft: Color::hex(0xF1F1F1),
             danger,
             danger_hover: danger.lerp(Color::WHITE, 26),
             on_danger: ACCENT_LIGHT,
@@ -318,23 +334,27 @@ impl Theme {
         Theme::metrics(false, colors, fonts)
     }
 
-    /// The Subtract Stone preset, using the dark palette in Subtract's palette.json.
+    /// The dark native palette, matching the macOS Grok surfaces.
     pub fn dark(fonts: Fonts) -> Theme {
-        let bg = Color::hex(0x141413);
-        let secondary = Color::hex(0x232321);
-        let component = Color::hex(0x292826);
-        let muted = Color::hex(0x9C9A95);
+        let bg = Color::hex(0x121212);
+        let secondary = bg;
+        let component = Color::hex(0x1F1F1F);
+        let muted = Color::hex(0xA7A7A7);
         let danger = Color::hex(0xFB2C36);
         let colors = Palette {
             bg,
-            surface: Color::hex(0x1A1A19),
+            surface: component,
             chrome: secondary,
+            sidebar: Color::hex(0x0E0E0E),
+            sidebar_border: Color::hex(0x1C1C1C),
+            bubble_top: Color::hex(0x222222),
+            bubble_bottom: Color::hex(0x1B1B1B),
             input: component,
             control: component,
-            control_hover: component.lerp(Color::WHITE, 23),
-            control_pressed: component.lerp(Color::WHITE, 43),
-            border: Color::hex(0x2C2B29),
-            border_strong: Color::hex(0x2E2D2B),
+            control_hover: Color::hex(0x242424),
+            control_pressed: Color::hex(0x3F3F3F),
+            border: Color::hex(0x292929),
+            border_strong: Color::hex(0x444444),
             text: ACCENT_DARK,
             text_dim: muted,
             text_disabled: muted.lerp(bg, 108),
@@ -342,7 +362,7 @@ impl Theme {
             accent_hover: ACCENT_DARK.lerp(Color::BLACK, 26),
             accent_pressed: ACCENT_DARK.lerp(Color::BLACK, 61),
             on_accent: bg,
-            accent_soft: secondary,
+            accent_soft: Color::hex(0x202020),
             danger,
             danger_hover: danger.lerp(Color::BLACK, 26),
             on_danger: bg,

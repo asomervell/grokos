@@ -154,7 +154,14 @@ impl Panel {
             Axis::Row => crate::node::Align::Center,
             _ => crate::node::Align::Stretch,
         };
-        Panel { axis, spacing: 0, padding: Insets::default(), justify: crate::node::Justify::Start, align, style: PanelStyle::None }
+        Panel {
+            axis,
+            spacing: 0,
+            padding: Insets::default(),
+            justify: crate::node::Justify::Start,
+            align,
+            style: PanelStyle::None,
+        }
     }
 
     /// Spacing and padding in pixels at `s`.
@@ -163,7 +170,11 @@ impl Panel {
         if s.is_one() {
             return *self;
         }
-        Panel { spacing: s.px(self.spacing), padding: self.padding.scaled(s), ..*self }
+        Panel {
+            spacing: s.px(self.spacing),
+            padding: self.padding.scaled(s),
+            ..*self
+        }
     }
 
     pub fn paint(&self, p: &mut Painter<'_, '_>, r: Rect) {
@@ -178,15 +189,23 @@ impl Panel {
                 p.panel(r, p.t.radius_large, fill, border);
             }
             PanelStyle::Bubble { outgoing } => {
-                let fill = if outgoing {
-                    c.accent
-                } else if p.t.dark {
-                    c.chrome
+                let radius = p.t.pxf(18.0).min(r.h as f32 * 0.5);
+                if outgoing {
+                    p.panel(r, radius, c.accent, c.accent);
                 } else {
-                    c.surface
-                };
-                let border = if outgoing { fill } else { c.border.fade(100) };
-                p.panel(r, p.t.pxf(18.0).min(r.h as f32 * 0.5), fill, border);
+                    // Keep rounded antialiasing while painting only the damaged scanlines.
+                    p.c.fill_rounded_rect(r, radius, c.border.fade(100));
+                    let inner = r.inset(l, l);
+                    let clip = p.c.clip();
+                    let visible = inner.intersect(&clip);
+                    for y in visible.y..visible.bottom() {
+                        let amount = ((y - inner.y) * 255 / (inner.h - 1).max(1)) as u8;
+                        let fill = c.bubble_top.lerp(c.bubble_bottom, amount);
+                        p.c.set_clip(clip.intersect(&Rect::new(inner.x, y, inner.w, 1)));
+                        p.c.fill_rounded_rect(inner, (radius - l as f32).max(0.0), fill);
+                    }
+                    p.c.set_clip(clip);
+                }
             }
             PanelStyle::Capsule => p.panel(r, r.h as f32 * 0.5, c.control, c.border),
             PanelStyle::Composer => {
@@ -201,8 +220,8 @@ impl Panel {
                 p.c.fill_rect(Rect::new(r.x, r.y, r.w, l), c.border);
             }
             PanelStyle::Sidebar => {
-                p.c.fill_rect(r, c.chrome);
-                p.c.fill_rect(Rect::new(r.right() - l, r.y, l, r.h), c.border);
+                p.c.fill_rect(r, c.sidebar);
+                p.c.fill_rect(Rect::new(r.right() - l, r.y, l, r.h), c.sidebar_border);
             }
         }
     }
@@ -295,13 +314,33 @@ pub(crate) enum Action {
 /// Internal event delivered to one widget.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum WEvent<'a> {
-    Down { pos: Point, button: MouseButton, mods: Modifiers, clicks: u8 },
+    Down {
+        pos: Point,
+        button: MouseButton,
+        mods: Modifiers,
+        clicks: u8,
+    },
     /// `captured`: this widget holds the pointer capture (a button pressed on it is held).
-    Move { pos: Point, captured: bool },
-    Up { pos: Point, button: MouseButton },
-    Scroll { dx: i32, dy: i32 },
-    Key { key: Key, mods: Modifiers },
-    KeyUp { key: Key, mods: Modifiers },
+    Move {
+        pos: Point,
+        captured: bool,
+    },
+    Up {
+        pos: Point,
+        button: MouseButton,
+    },
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    Key {
+        key: Key,
+        mods: Modifiers,
+    },
+    KeyUp {
+        key: Key,
+        mods: Modifiers,
+    },
     Text(char),
     Paste(&'a str),
     Leave,
@@ -417,7 +456,15 @@ impl Kind {
         if matches!(self, Kind::Canvas(c) if c.passive) {
             return false;
         }
-        !matches!(self, Kind::Panel(_) | Kind::Label(_) | Kind::Separator | Kind::Spacer | Kind::Progress(_) | Kind::Icon(_))
+        !matches!(
+            self,
+            Kind::Panel(_)
+                | Kind::Label(_)
+                | Kind::Separator
+                | Kind::Spacer
+                | Kind::Progress(_)
+                | Kind::Icon(_)
+        )
     }
 
     /// Can hold keyboard focus.
@@ -431,8 +478,14 @@ impl Kind {
 
     /// Shows hover feedback (hover animation).
     pub fn hoverable(&self) -> bool {
-        matches!(self, Kind::Button(_) | Kind::Check(_) | Kind::Slider(_) | Kind::Dropdown(_) | Kind::TextField(_))
-            || matches!(self, Kind::TextArea(a) if !a.opts.plain)
+        matches!(
+            self,
+            Kind::Button(_)
+                | Kind::Check(_)
+                | Kind::Slider(_)
+                | Kind::Dropdown(_)
+                | Kind::TextField(_)
+        ) || matches!(self, Kind::TextArea(a) if !a.opts.plain)
     }
 
     pub fn cursor(&self) -> CursorShape {
@@ -475,7 +528,8 @@ impl Kind {
             Kind::Segmented(s) => s.arranged(t, r),
             Kind::Canvas(c) => {
                 if c.arranged(r) {
-                    out.actions.push((id, Action::Canvas(CanvasEvent::Resized(r.size()))));
+                    out.actions
+                        .push((id, Action::Canvas(CanvasEvent::Resized(r.size()))));
                 }
             }
             _ => {}

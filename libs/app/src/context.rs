@@ -6,8 +6,8 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use vibe_gfx::Size;
-use vibe_proto::{Request, Setting, Settings};
+use vibe_gfx::{Color, Size};
+use vibe_proto::{Request, Setting, Settings, WindowPalette};
 use vibe_rt::abi::{WaitItem, limits};
 use vibe_rt::handle::AsHandle;
 use vibe_rt::{Error, Result};
@@ -249,6 +249,26 @@ impl<M: Clone + 'static> Context<M> {
     /// Screen size in pixels.
     pub fn screen_size(&self) -> Size {
         self.inner.borrow().screen
+    }
+
+    /// Matches this window's native titlebar to its content theme. All colors must
+    /// be opaque. Other windows and desktop settings are unaffected.
+    pub fn set_window_palette(&self, background: Color, foreground: Color, border: Color) -> Result<()> {
+        let palette = WindowPalette { background: background.0, foreground: foreground.0, border: border.0 };
+        if !palette.is_opaque() {
+            return Err(Error::INVALID);
+        }
+        let mut inner = self.inner.borrow_mut();
+        let window = inner.window;
+        inner.outbox.push(Request::SetWindowPalette { window, palette: Some(palette) });
+        Ok(())
+    }
+
+    /// Restores the native titlebar to the current desktop theme.
+    pub fn reset_window_palette(&self) {
+        let mut inner = self.inner.borrow_mut();
+        let window = inner.window;
+        inner.outbox.push(Request::SetWindowPalette { window, palette: None });
     }
 
     /// Asks the compositor to resize the window's content to `size` **pixels** (clamped to

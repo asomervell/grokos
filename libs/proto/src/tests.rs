@@ -49,6 +49,10 @@ fn requests() -> Vec<Request> {
         Request::SetSetting { setting: Setting::Resolution { w: 1920, h: 1200 } },
         Request::GetFullSettings,
         Request::SetSize { window: 2, width: 1104, height: 708 },
+        Request::SetWindowPalette { window: 7, palette: None },
+        Request::SetWindowPalette { window: 7, palette: Some(WindowPalette {
+            background: 0xff101010, foreground: 0xffeeeeee, border: 0xff292929,
+        }) },
     ]
 }
 
@@ -378,4 +382,20 @@ fn scale_and_resolution_rules() {
         assert_eq!(Resolution::parse(bad), None, "{bad}");
     }
     assert_eq!(alloc::format!("{}", r(1440, 900)), "1440x900");
+}
+
+#[test]
+fn window_palette_rejects_translucent_colors() {
+    let (mut bytes, mut handles) = (Vec::new(), Vec::new());
+    for field in 0..3 {
+        let mut colors = [0xff101010, 0xffeeeeee, 0xff292929];
+        colors[field] &= 0x7fffffff;
+        let req = Request::SetWindowPalette { window: 1, palette: Some(WindowPalette {
+            background: colors[0], foreground: colors[1], border: colors[2],
+        }) };
+        assert_eq!(req.encode(&mut bytes, &mut handles), Err(EncodeError::BadValue));
+        let mut wire = vec![20, 1, 0, 0, 0, 1];
+        for c in colors { wire.extend_from_slice(&c.to_le_bytes()); }
+        assert_eq!(Request::decode(&wire, &[]), Err(DecodeError::BadValue));
+    }
 }

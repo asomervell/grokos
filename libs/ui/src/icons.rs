@@ -16,7 +16,7 @@
 use alloc::vec::Vec;
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use vibe_gfx::{Canvas, Color, Mask, Path, Point, Rasterizer, Rect, Surface, Transform};
+use vibe_gfx::{BlitMode, Canvas, Color, Mask, Path, Point, Rasterizer, Rect, Surface, Transform};
 
 use crate::math::sin_cos;
 
@@ -77,6 +77,7 @@ pub enum Icon {
     Network,
     Chat,
     Paperclip,
+    Grok,
 }
 
 impl Icon {
@@ -135,6 +136,7 @@ impl Icon {
         Icon::Network,
         Icon::Chat,
         Icon::Paperclip,
+        Icon::Grok,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -193,20 +195,33 @@ impl Icon {
         "network",
         "chat",
         "paperclip",
+        "grok",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
     pub fn name(self) -> &'static str {
-        Icon::ALL.iter().position(|&i| i == self).map_or("", |k| Icon::NAMES[k])
+        Icon::ALL
+            .iter()
+            .position(|&i| i == self)
+            .map_or("", |k| Icon::NAMES[k])
     }
 
     /// The icon called `name` ([`Icon::name`]; ASCII case and `-`/`_` are not significant).
     pub fn from_name(name: &str) -> Option<Icon> {
         let same = |a: &str| {
-            let norm = |c: u8| if c == b'_' { b'-' } else { c.to_ascii_lowercase() };
+            let norm = |c: u8| {
+                if c == b'_' {
+                    b'-'
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            };
             a.len() == name.len() && a.bytes().zip(name.bytes()).all(|(x, y)| x == norm(y))
         };
-        Icon::NAMES.iter().position(|n| same(n)).map(|k| Icon::ALL[k])
+        Icon::NAMES
+            .iter()
+            .position(|n| same(n))
+            .map(|k| Icon::ALL[k])
     }
 }
 
@@ -249,6 +264,7 @@ fn dot(path: &mut Path, x: f32, y: f32, r: f32) {
 pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
     use Icon::*;
     match icon {
+        Grok => {} // Branded raster artwork is drawn by IconCache.
         Folder => {
             let mut a = p();
             a.move_to(3.0, 7.0)
@@ -286,7 +302,8 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
         }
         Chat => {
             let mut bubble = p();
-            bubble.move_to(7.0, 4.0)
+            bubble
+                .move_to(7.0, 4.0)
                 .line_to(17.0, 4.0)
                 .quad_to(21.0, 4.0, 21.0, 8.0)
                 .line_to(21.0, 14.0)
@@ -318,7 +335,16 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             let mut f = p();
             f.rounded_rect(3.0, 4.0, 18.0, 16.0, 2.5);
             stroke(ops, f);
-            stroke(ops, polyline(&[(3.5, 17.0), (9.0, 11.5), (13.0, 15.5), (15.5, 13.0), (20.5, 18.0)]));
+            stroke(
+                ops,
+                polyline(&[
+                    (3.5, 17.0),
+                    (9.0, 11.5),
+                    (13.0, 15.5),
+                    (15.5, 13.0),
+                    (20.5, 18.0),
+                ]),
+            );
             let mut d = p();
             dot(&mut d, 15.5, 8.8, 1.7);
             ops.push(IconOp::Fill(d));
@@ -394,10 +420,16 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             stroke(ops, a);
         }
         Minus => stroke(ops, polyline(&[(5.0, 12.0), (19.0, 12.0)])),
-        Check => ops.push(IconOp::Stroke(polyline(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]), 2.2)),
+        Check => ops.push(IconOp::Stroke(
+            polyline(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]),
+            2.2,
+        )),
         Trash => {
             let mut lid = polyline(&[(4.0, 6.5), (20.0, 6.5)]);
-            lid.move_to(9.0, 6.5).line_to(9.5, 3.8).line_to(14.5, 3.8).line_to(15.0, 6.5);
+            lid.move_to(9.0, 6.5)
+                .line_to(9.5, 3.8)
+                .line_to(14.5, 3.8)
+                .line_to(15.0, 6.5);
             stroke(ops, lid);
             let mut body = p();
             body.move_to(6.0, 6.5)
@@ -413,9 +445,7 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
         }
         Home => {
             let mut h = p();
-            h.move_to(3.5, 11.0)
-                .line_to(12.0, 3.8)
-                .line_to(20.5, 11.0);
+            h.move_to(3.5, 11.0).line_to(12.0, 3.8).line_to(20.5, 11.0);
             stroke(ops, h);
             let mut b = p();
             b.move_to(5.8, 9.2)
@@ -424,7 +454,10 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
                 .line_to(16.7, 20.5)
                 .quad_to(18.2, 20.5, 18.2, 19.0)
                 .line_to(18.2, 9.2);
-            b.move_to(10.0, 20.5).line_to(10.0, 14.5).line_to(14.0, 14.5).line_to(14.0, 20.5);
+            b.move_to(10.0, 20.5)
+                .line_to(10.0, 14.5)
+                .line_to(14.0, 14.5)
+                .line_to(14.0, 20.5);
             stroke(ops, b);
         }
         Refresh => {
@@ -433,13 +466,19 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             a.arc(12.0, 12.5, 7.5, -0.45, -PI / 2.0 + TAU);
             stroke(ops, a);
             let mut h = p();
-            h.move_to(15.6, 5.0).line_to(10.6, 1.6).line_to(10.6, 8.4).close();
+            h.move_to(15.6, 5.0)
+                .line_to(10.6, 1.6)
+                .line_to(10.6, 8.4)
+                .close();
             ops.push(IconOp::Stroke(h.clone(), 1.0));
             ops.push(IconOp::Fill(h));
         }
         Play => {
             let mut t = p();
-            t.move_to(8.0, 5.5).line_to(18.5, 12.0).line_to(8.0, 18.5).close();
+            t.move_to(8.0, 5.5)
+                .line_to(18.5, 12.0)
+                .line_to(8.0, 18.5)
+                .close();
             ops.push(IconOp::Stroke(t.clone(), 1.6));
             ops.push(IconOp::Fill(t));
         }
@@ -623,7 +662,8 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             let mut rays = p();
             for i in 0..8 {
                 let (s, co) = sin_cos(i as f32 * TAU / 8.0);
-                rays.move_to(12.0 + 7.0 * co, 12.0 + 7.0 * s).line_to(12.0 + 9.3 * co, 12.0 + 9.3 * s);
+                rays.move_to(12.0 + 7.0 * co, 12.0 + 7.0 * s)
+                    .line_to(12.0 + 9.3 * co, 12.0 + 9.3 * s);
             }
             stroke(ops, rays);
         }
@@ -645,8 +685,12 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
                 a.move_to(7.5, 8.5).line_to(12.0, 4.0).line_to(16.5, 8.5);
                 a
             };
-            a.move_to(4.5, 15.5).line_to(4.5, 18.5).quad_to(4.5, 20.0, 6.0, 20.0).line_to(18.0, 20.0)
-                .quad_to(19.5, 20.0, 19.5, 18.5).line_to(19.5, 15.5);
+            a.move_to(4.5, 15.5)
+                .line_to(4.5, 18.5)
+                .quad_to(4.5, 20.0, 6.0, 20.0)
+                .line_to(18.0, 20.0)
+                .quad_to(19.5, 20.0, 19.5, 18.5)
+                .line_to(19.5, 15.5);
             stroke(ops, a);
         }
         Lock => {
@@ -664,13 +708,19 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             h.circle(12.0, 8.0, 4.0);
             stroke(ops, h);
             let mut b = p();
-            b.move_to(4.5, 20.5).cubic_to(4.5, 16.0, 8.0, 14.2, 12.0, 14.2).cubic_to(16.0, 14.2, 19.5, 16.0, 19.5, 20.5);
+            b.move_to(4.5, 20.5)
+                .cubic_to(4.5, 16.0, 8.0, 14.2, 12.0, 14.2)
+                .cubic_to(16.0, 14.2, 19.5, 16.0, 19.5, 20.5);
             stroke(ops, b);
         }
         Eye => {
             let mut e = p();
-            e.move_to(2.5, 12.0).cubic_to(5.0, 7.0, 8.5, 5.5, 12.0, 5.5).cubic_to(15.5, 5.5, 19.0, 7.0, 21.5, 12.0)
-                .cubic_to(19.0, 17.0, 15.5, 18.5, 12.0, 18.5).cubic_to(8.5, 18.5, 5.0, 17.0, 2.5, 12.0).close();
+            e.move_to(2.5, 12.0)
+                .cubic_to(5.0, 7.0, 8.5, 5.5, 12.0, 5.5)
+                .cubic_to(15.5, 5.5, 19.0, 7.0, 21.5, 12.0)
+                .cubic_to(19.0, 17.0, 15.5, 18.5, 12.0, 18.5)
+                .cubic_to(8.5, 18.5, 5.0, 17.0, 2.5, 12.0)
+                .close();
             stroke(ops, e);
             let mut c = p();
             c.circle(12.0, 12.0, 3.0);
@@ -684,7 +734,14 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             s.rounded_rect(8.0, 6.0, 8.0, 3.5, 0.8);
             ops.push(IconOp::Fill(s));
             let mut d = p();
-            for (x, y) in [(9.0f32, 13.0f32), (12.0, 13.0), (15.0, 13.0), (9.0, 17.0), (12.0, 17.0), (15.0, 17.0)] {
+            for (x, y) in [
+                (9.0f32, 13.0f32),
+                (12.0, 13.0),
+                (15.0, 13.0),
+                (9.0, 17.0),
+                (12.0, 17.0),
+                (15.0, 17.0),
+            ] {
                 dot(&mut d, x, y, 1.1);
             }
             ops.push(IconOp::Fill(d));
@@ -713,7 +770,10 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             n.rounded_rect(3.0, 15.0, 7.0, 5.5, 1.2);
             n.rounded_rect(14.0, 15.0, 7.0, 5.5, 1.2);
             n.move_to(12.0, 9.0).line_to(12.0, 12.0);
-            n.move_to(6.5, 15.0).line_to(6.5, 12.0).line_to(17.5, 12.0).line_to(17.5, 15.0);
+            n.move_to(6.5, 15.0)
+                .line_to(6.5, 12.0)
+                .line_to(17.5, 12.0)
+                .line_to(17.5, 15.0);
             stroke(ops, n);
         }
     }
@@ -722,6 +782,15 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
 /// Rasterizes `icon` at `size` pixels into a coverage mask (`size × size`).
 pub fn rasterize_icon(icon: Icon, size: i32, raster: &mut Rasterizer) -> Mask {
     let size = size.clamp(1, 512);
+    if icon == Icon::Grok {
+        let surface = crate::grok_icon::rasterize(size);
+        return Mask::from_vec(
+            size,
+            size,
+            surface.pixels().iter().map(|px| (px >> 24) as u8).collect(),
+        )
+        .unwrap_or_default();
+    }
     let mut ops = Vec::new();
     icon_ops(icon, &mut ops);
     // Render white-on-transparent, then keep the alpha channel as coverage.
@@ -734,7 +803,9 @@ pub fn rasterize_icon(icon: Icon, size: i32, raster: &mut Rasterizer) -> Mask {
             match op {
                 IconOp::Fill(path) => raster.fill_path(&mut c, path, &xf, Color::WHITE),
                 // Never thinner than ~1.15 px, or small icons turn grey and blurry.
-                IconOp::Stroke(path, w) => raster.stroke_path(&mut c, path, &xf, (w * s).max(1.15), Color::WHITE),
+                IconOp::Stroke(path, w) => {
+                    raster.stroke_path(&mut c, path, &xf, (w * s).max(1.15), Color::WHITE)
+                }
             }
         }
     }
@@ -747,6 +818,7 @@ pub fn rasterize_icon(icon: Icon, size: i32, raster: &mut Rasterizer) -> Mask {
 #[derive(Default)]
 pub struct IconCache {
     entries: Vec<(Icon, u16, Mask)>,
+    artwork: Vec<(u16, Surface<'static>)>,
     raster: Rasterizer,
 }
 
@@ -758,19 +830,23 @@ impl IconCache {
 
     /// Number of cached masks.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + self.artwork.len()
     }
 
     /// True if nothing is cached.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.artwork.is_empty()
     }
 
     /// The mask of `icon` at `size` px (rasterized on first use).
     pub fn get(&mut self, icon: Icon, size: i32) -> &Mask {
         let size = size.clamp(1, 512);
         let key = size as u16;
-        let i = match self.entries.iter().position(|(i, s, _)| *i == icon && *s == key) {
+        let i = match self
+            .entries
+            .iter()
+            .position(|(i, s, _)| *i == icon && *s == key)
+        {
             Some(i) => i,
             None => {
                 let m = rasterize_icon(icon, size, &mut self.raster);
@@ -782,13 +858,41 @@ impl IconCache {
     }
 
     /// Draws `icon` at `size` px with its top-left at `at`.
-    pub fn draw(&mut self, canvas: &mut Canvas<'_>, icon: Icon, at: Point, size: i32, color: Color) {
-        let m = self.get(icon, size);
-        canvas.fill_mask(m, at, color);
+    pub fn draw(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        icon: Icon,
+        at: Point,
+        size: i32,
+        color: Color,
+    ) {
+        if icon == Icon::Grok {
+            let size = size.clamp(1, 512);
+            let key = size as u16;
+            let index = match self.artwork.iter().position(|(s, _)| *s == key) {
+                Some(index) => index,
+                None => {
+                    self.artwork.push((key, crate::grok_icon::rasterize(size)));
+                    self.artwork.len() - 1
+                }
+            };
+            let surface = &self.artwork[index].1;
+            canvas.blit(&surface.view(), surface.bounds(), at, BlitMode::Over);
+        } else {
+            let m = self.get(icon, size);
+            canvas.fill_mask(m, at, color);
+        }
     }
 
     /// Draws `icon` centred in `r`.
-    pub fn draw_centered(&mut self, canvas: &mut Canvas<'_>, icon: Icon, r: Rect, size: i32, color: Color) {
+    pub fn draw_centered(
+        &mut self,
+        canvas: &mut Canvas<'_>,
+        icon: Icon,
+        r: Rect,
+        size: i32,
+        color: Color,
+    ) {
         let at = Point::new(r.x + (r.w - size) / 2, r.y + (r.h - size) / 2);
         self.draw(canvas, icon, at, size, color);
     }
@@ -807,8 +911,13 @@ mod tests {
                 let ink: u32 = m.data().iter().map(|&v| v as u32).sum();
                 assert!(ink > 255 * 6, "{icon:?} at {size} has almost no ink");
                 // Nothing touches the outermost ring of pixels heavily (icons keep a margin).
-                let edge: u32 = (0..size).map(|i| m.get(i, 0) as u32 + m.get(0, i) as u32).sum();
-                assert!(edge < 255 * 4, "{icon:?} at {size} touches the edge");
+                let edge: u32 = (0..size)
+                    .map(|i| m.get(i, 0) as u32 + m.get(0, i) as u32)
+                    .sum();
+                assert!(
+                    icon == Icon::Grok || edge < 255 * 4,
+                    "{icon:?} at {size} touches the edge"
+                );
             }
         }
     }
@@ -817,11 +926,58 @@ mod tests {
     fn cache_reuses_masks() {
         let mut c = IconCache::new();
         let mut s = Surface::new(40, 40);
-        c.draw(&mut s.canvas(), Icon::Home, Point::new(0, 0), 16, Color::BLACK);
-        c.draw(&mut s.canvas(), Icon::Home, Point::new(20, 0), 16, Color::WHITE);
+        c.draw(
+            &mut s.canvas(),
+            Icon::Home,
+            Point::new(0, 0),
+            16,
+            Color::BLACK,
+        );
+        c.draw(
+            &mut s.canvas(),
+            Icon::Home,
+            Point::new(20, 0),
+            16,
+            Color::WHITE,
+        );
         assert_eq!(c.len(), 1);
-        c.draw(&mut s.canvas(), Icon::Home, Point::new(0, 20), 20, Color::BLACK);
+        c.draw(
+            &mut s.canvas(),
+            Icon::Home,
+            Point::new(0, 20),
+            20,
+            Color::BLACK,
+        );
         assert_eq!(c.len(), 2);
+    }
+
+    #[test]
+    fn brand_artwork_preserves_colours_and_reuses_cached_size() {
+        let mut cache = IconCache::new();
+        let mut first = Surface::new(32, 32);
+        let mut second = Surface::new(32, 32);
+        cache.draw(
+            &mut first.canvas(),
+            Icon::Grok,
+            Point::new(0, 0),
+            32,
+            Color::hex(0xff0000),
+        );
+        cache.draw(
+            &mut second.canvas(),
+            Icon::Grok,
+            Point::new(0, 0),
+            32,
+            Color::hex(0x00ff00),
+        );
+        assert_eq!(
+            first.pixels(),
+            second.pixels(),
+            "brand artwork must not be tinted by the current theme"
+        );
+        assert_eq!(cache.len(), 1);
+        assert!(first.pixels().contains(&0xff000000));
+        assert!(first.pixels().contains(&0xffffffff));
     }
 
     #[test]

@@ -155,6 +155,7 @@ impl<B: Backend + 'static> Client<B> {
         }
         client.drain_events(ui);
         client.update_controls(ui);
+        client.sync_window_palette(ui);
         client
     }
 
@@ -446,27 +447,41 @@ impl<B: Backend + 'static> Client<B> {
         }
     }
 
+    fn sync_window_palette(&self, ui: &mut Ui<Msg>) {
+        let colors = ui.theme().colors;
+        if let Err(error) = self
+            .cx
+            .set_window_palette(colors.bg, colors.text, colors.border)
+        {
+            show_message(
+                ui,
+                self.chat.status,
+                &format!("Cannot update window appearance: {error}"),
+            );
+        }
+    }
+
     fn apply_bot_accent(&self, ui: &mut Ui<Msg>) -> bool {
-        let mut theme = *ui.theme();
-        let base = vibe_app::theme(theme.fonts, theme.dark);
+        let mut colors = ui.theme().colors;
         let accent = self
             .chat
             .avatar
-            .accent_color(theme.dark)
-            .unwrap_or(base.colors.accent);
-        if theme.colors.accent != accent {
-            theme.colors.accent = accent;
-            theme.colors.accent_hover = accent.lerp(Color::WHITE, 26);
-            theme.colors.accent_pressed = accent.lerp(Color::BLACK, 30);
-            theme.colors.on_accent = if self.chat.avatar.accent_color(theme.dark).is_some() {
-                crate::avatar::contrasting_ink(accent)
+            .user_bubble_color(ui.theme().dark)
+            .unwrap_or(if ui.theme().dark {
+                Color::hex(0x3B3B3B)
             } else {
-                base.colors.on_accent
-            };
-            ui.set_palette(theme.colors);
-            return true;
+                Color::hex(0x1C1C1C)
+            });
+        let on_accent = Color::hex(0xF5F5F5);
+        if colors.accent == accent && colors.on_accent == on_accent {
+            return false;
         }
-        false
+        colors.accent = accent;
+        colors.accent_hover = accent.lerp(Color::WHITE, 26);
+        colors.accent_pressed = accent.lerp(Color::BLACK, 30);
+        colors.on_accent = on_accent;
+        ui.set_palette(colors);
+        true
     }
 }
 
@@ -577,6 +592,7 @@ impl<B: Backend + 'static> App for Client<B> {
                     .refresh(ui, result.as_ref().err().map(String::as_str));
                 self.preferences.apply_appearance(ui, self.cx.dark());
                 self.apply_bot_accent(ui);
+                self.sync_window_palette(ui);
                 self.roster.redraw_avatars(ui);
                 self.details.redraw_avatar(ui);
                 self.chat
@@ -589,6 +605,7 @@ impl<B: Backend + 'static> App for Client<B> {
             Msg::ThemeChanged(dark) => {
                 self.preferences.apply_appearance(ui, dark);
                 self.apply_bot_accent(ui);
+                self.sync_window_palette(ui);
                 self.roster.redraw_avatars(ui);
                 self.details.redraw_avatar(ui);
                 self.chat
@@ -667,7 +684,7 @@ pub fn run<B: Backend + 'static>(backend: B) -> i32 {
     vibe_app::run(
         WindowOptions::new("Grok Bot", 1120, 730)
             .min_size(665, 420)
-            .app("Grok Bot", Icon::Chat),
+            .app("Grok Bot", Icon::Grok),
         move |ui, context| Client::new(ui, context, backend),
     )
 }

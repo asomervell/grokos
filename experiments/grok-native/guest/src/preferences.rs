@@ -202,8 +202,13 @@ impl Preferences {
 
     pub(crate) fn apply_appearance(&self, ui: &mut Ui<Msg>, desktop_dark: bool) {
         let dark = self.settings.appearance.dark(desktop_dark);
+        let theme = vibe_app::theme(ui.theme().fonts, dark).scaled(ui.scale());
         if ui.theme().dark != dark {
-            ui.set_theme(vibe_app::theme(ui.theme().fonts, dark).scaled(ui.scale()));
+            ui.set_theme(theme);
+        } else {
+            // A desktop theme event may arrive after the toolkit has already switched.
+            // Reapply all colour roles without discarding unchanged text-layout caches.
+            ui.set_palette(theme.colors);
         }
     }
 
@@ -448,6 +453,31 @@ mod tests {
         assert!(matches!(ui.next_message(), Some(Msg::ClosePreferences)));
         preferences.close(&mut ui);
         assert!(!ui.modal_open());
+    }
+
+    #[test]
+    fn appearance_rebuilds_surface_roles_even_when_mode_already_matches() {
+        let font = leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf"))
+            .expect("bundled font parses");
+        let fonts = Fonts {
+            ui: font,
+            light: font,
+            mono: font,
+        };
+        let mut theme = Theme::dark(fonts);
+        theme.colors.sidebar = vibe_ui::Color::WHITE;
+        theme.colors.accent = vibe_ui::Color::BLACK;
+        let mut ui = Ui::<Msg>::new(theme, Size::new(320, 240));
+        let mut preferences = Preferences::default();
+        preferences.apply_appearance(&mut ui, true);
+        assert_eq!(ui.theme().colors, vibe_app::theme(fonts, true).colors);
+        preferences.set_appearance(1).expect("light option");
+        preferences.apply_appearance(&mut ui, true);
+        assert!(!ui.theme().dark);
+        assert_eq!(ui.theme().colors, vibe_app::theme(fonts, false).colors);
+        preferences.set_appearance(2).expect("dark option");
+        preferences.apply_appearance(&mut ui, false);
+        assert_eq!(ui.theme().colors, vibe_app::theme(fonts, true).colors);
     }
 
     #[test]

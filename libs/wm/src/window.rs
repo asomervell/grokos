@@ -122,6 +122,7 @@ pub(crate) struct Window {
     pub anim_rect: Rect,
     pub hover: Option<Ctl>,
     pub pressed: Option<Ctl>,
+    pub title_palette: Option<vibe_proto::WindowPalette>,
     pub title_cache: Surface<'static>,
     pub title_dirty: bool,
     /// Snapshot of the decorated window for scale/fade animations.
@@ -332,29 +333,36 @@ impl Window {
             return;
         }
         let r = d.radius as f32;
-        let bg = if focused { look.title_bg } else { look.title_bg_idle };
+        let palette = self.title_palette;
+        let bg = palette.map_or_else(|| if focused { look.title_bg } else { look.title_bg_idle }, |p| Color(p.background));
+        let fg = palette.map_or_else(|| if focused { look.title_fg } else { look.title_fg_idle }, |p| Color(p.foreground));
+        let border = palette.map_or(look.border, |p| Color(p.border));
+        let separator = palette.map_or(look.title_sep, |p| Color(p.border));
         let full = Rect::new(0, 0, size.w, size.h);
         c.fill_rounded_rect(full, Radii::top(r), bg);
         let px = |v: i32| look.px(v);
         let l = look.line;
         if d.border > 0 {
             // The frame hairline: a rounded outline taller than the bar, clipped to it.
-            c.stroke_rounded_rect(Rect::new(0, 0, size.w, size.h + 2 * d.radius + 2 * l), Radii::all(r), l as f32, look.border);
+            c.stroke_rounded_rect(Rect::new(0, 0, size.w, size.h + 2 * d.radius + 2 * l), Radii::all(r), l as f32, border);
         }
-        c.fill_rect(Rect::new(d.border, size.h - l, size.w - 2 * d.border, l), look.title_sep);
+        c.fill_rect(Rect::new(d.border, size.h - l, size.w - 2 * d.border, l), separator);
         let colors = &look.ui.colors;
         // App badge: the app icon on a soft accent tile.
         let bs = px(24);
         let badge = Rect::new(px(12), (size.h - bs) / 2, bs, bs);
-        let (badge_bg, badge_fg) = if focused {
+        let (badge_bg, badge_fg) = if palette.is_some() {
+            (bg, fg)
+        } else if focused {
             (colors.accent_soft, colors.accent)
         } else {
             (colors.control, look.title_fg_idle)
         };
-        c.fill_rounded_rect(badge, look.pxf(6.0), badge_bg);
+        if icon != Icon::Grok {
+            c.fill_rounded_rect(badge, look.pxf(6.0), badge_bg);
+        }
         icons.draw_centered(&mut c, icon, badge, px(16), badge_fg);
         // Title.
-        let fg = if focused { look.title_fg } else { look.title_fg_idle };
         let style = TextStyle::new(look.ui.fonts.ui, look.pxf(14.0), fg);
         let lm = style.line_metrics();
         let baseline = ((size.h as f32 + lm.ascent - lm.descent) / 2.0) as i32;
@@ -365,16 +373,16 @@ impl Window {
         for (ctl, rect) in &btns[..n] {
             let hot = hover == Some(*ctl);
             let down = pressed == Some(*ctl);
-            let mut ic = if focused { colors.text_dim } else { look.title_fg_idle };
+            let mut ic = if palette.is_some() { fg } else if focused { colors.text_dim } else { look.title_fg_idle };
             if hot || down {
                 let fill = match (ctl, down) {
                     (Ctl::Close, false) => colors.danger,
                     (Ctl::Close, true) => colors.danger_hover,
-                    (_, false) => look.btn_hover,
-                    (_, true) => look.btn_press,
+                    (_, false) => if palette.is_some() { fg.fade(24) } else { look.btn_hover },
+                    (_, true) => if palette.is_some() { fg.fade(40) } else { look.btn_press },
                 };
                 c.fill_rounded_rect(*rect, rect.w.min(rect.h) as f32 * 0.5, fill);
-                ic = if *ctl == Ctl::Close { colors.on_danger } else { colors.text };
+                ic = if *ctl == Ctl::Close { colors.on_danger } else if palette.is_some() { fg } else { colors.text };
             }
             match ctl {
                 Ctl::Maximize if maximized => {

@@ -96,7 +96,8 @@
 //! screen resolution), and the [`Setting::Scale`] / [`Setting::Resolution`] values (tags 5 and
 //! 6 of `SetSetting`). A client subscribed with `GetFullSettings` gets `FullSettings` (never
 //! `Settings`) after every change; `Settings` keeps its version-1 encoding. `SetSize`
-//! (request 19) lets a client resize its own window.
+//! (request 19) lets a client resize its own window. `SetWindowPalette` (request 20)
+//! overrides its native titlebar colors without changing desktop settings.
 //!
 //! ## Display: resolution and UI scale
 //!
@@ -739,6 +740,27 @@ pub enum Setting {
 // ---------------------------------------------------------------------------------------------
 // Messages
 
+/// Opaque native window decoration colors in `0xAARRGGBB` format.
+///
+/// Opaque colors are already premultiplied and keep client content from showing through
+/// native controls. The same palette applies while focused and unfocused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPalette {
+    /// Titlebar background.
+    pub background: u32,
+    /// Title text, icon, and normal window controls.
+    pub foreground: u32,
+    /// Titlebar outline and content separator.
+    pub border: u32,
+}
+
+impl WindowPalette {
+    /// Whether all colors are opaque, as required by the decoration protocol.
+    pub const fn is_opaque(self) -> bool {
+        self.background >> 24 == 255 && self.foreground >> 24 == 255 && self.border >> 24 == 255
+    }
+}
+
 /// Client → compositor messages.
 // `Commit` carries its damage inline (≈ 0.5 KiB) so the per-frame hot path never allocates.
 #[allow(clippy::large_enum_variant)]
@@ -895,6 +917,14 @@ pub enum Request {
         width: u32,
         /// Content height.
         height: u32,
+    },
+    /// Overrides this client's native window decoration colors; `None` restores the
+    /// desktop palette. Does not alter window geometry or input handling.
+    SetWindowPalette {
+        /// Client-owned window id.
+        window: u32,
+        /// Opaque colors, or the desktop default.
+        palette: Option<WindowPalette>,
     },
 }
 
@@ -1072,6 +1102,8 @@ pub enum DecodeError {
 /// Why a message could not be encoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncodeError {
+    /// A field has an invalid value.
+    BadValue,
     /// A string exceeds its limit.
     TooLong,
 }
@@ -1437,6 +1469,19 @@ impl Request {
                 w.u8(17);
                 setting.encode(&mut w)?;
             }
+            Request::SetWindowPalette { window, palette } => {
+                if palette.is_some_and(|p| !p.is_opaque()) {
+                    return Err(EncodeError::BadValue);
+                }
+                w.u8(20);
+                w.u32(*window);
+                w.bool(palette.is_some());
+                if let Some(p) = palette {
+                    w.u32(p.background);
+                    w.u32(p.foreground);
+                    w.u32(p.border);
+                }
+            }
             Request::GetFullSettings => w.u8(18),
             Request::SetSize { window, width, height } => {
                 w.u8(19);
@@ -1534,6 +1579,19 @@ impl Request {
             17 => Request::SetSetting { setting: Setting::decode(&mut r)? },
             18 => Request::GetFullSettings,
             19 => Request::SetSize { window: r.u32()?, width: r.u32()?, height: r.u32()? },
+            20 => {
+                let window = r.u32()?;
+                let palette = if r.bool()? {
+                    let p = WindowPalette { background: r.u32()?, foreground: r.u32()?, border: r.u32()? };
+                    if !p.is_opaque() {
+                        return Err(DecodeError::BadValue);
+                    }
+                    Some(p)
+                } else {
+                    None
+                };
+                Request::SetWindowPalette { window, palette }
+            }
             op => return Err(DecodeError::UnknownOpcode(op)),
         };
         r.end()?;

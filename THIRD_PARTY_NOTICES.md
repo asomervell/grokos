@@ -11,3 +11,5 @@ Cryptography and TLS tests include public standards and third-party test vectors
 Rust dependencies are identified by the checked-in Cargo lockfiles and retain their respective licenses. They are fetched from their package registries when building; they are not relicensed by this project.
 
 The macOS distribution includes a separate QEMU executable, licensed under GPL-2.0-or-later, and its runtime dependencies. Their licenses, source provenance, and reproducible build instructions must accompany each binary release in the app's `Contents/Resources/licenses` directory. QEMU and its dependencies are not covered by the GrokOS Apache license.
+
+The original Grok Bot icon remains third-party brand artwork, excluded from the code licenses. See `assets/brand/NOTICE.md` for provenance and attribution.

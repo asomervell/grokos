@@ -17,6 +17,7 @@ def collect(root, runtime, destination):
         shutil.copy2(root / name, destination / name)
     shutil.copytree(root / "LICENSES", destination / "OS", dirs_exist_ok=True)
     shutil.copytree(runtime, destination / "Runtime", dirs_exist_ok=True)
+    shutil.copy2(root / "assets/brand/NOTICE.md", destination / "Grok-Bot-brand-NOTICE.md")
     fonts = destination / "Fonts"
     fonts.mkdir(exist_ok=True)
     for source in (root / "assets/fonts").glob("OFL-*.txt"):

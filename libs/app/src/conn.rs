@@ -640,6 +640,14 @@ impl Window {
         })
     }
 
+    /// Sets opaque native decoration colors, or restores the desktop defaults.
+    pub fn set_palette(&self, conn: &mut Connection, palette: Option<vibe_proto::WindowPalette>) -> Result<()> {
+        if palette.is_some_and(|p| !p.is_opaque()) {
+            return Err(Error::INVALID);
+        }
+        conn.send(&Request::SetWindowPalette { window: self.id, palette })
+    }
+
     /// Closes the window (the compositor animates it out from its own copy).
     pub fn destroy(self, conn: &mut Connection) -> Result<()> {
         conn.send(&Request::DestroyWindow { window: self.id })

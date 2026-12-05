@@ -22,7 +22,7 @@ ENTRY = struct.Struct("<IIQQQ")
 ALIGN = 4096
 MAX_IMAGE = 64 * 1024 * 1024
 MAX_ENTRIES = 1024
-GROK_ENTRY = "Grok Bot, chat, /bin/grok, secrets"
+GROK_ENTRY = "Grok Bot, grok, /bin/grok, secrets"
 
 
 def valid_path(name: str) -> bool:

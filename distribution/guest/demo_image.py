@@ -27,7 +27,7 @@ def main():
             raise ValueError("Guest hash mismatch: " + name)
     files = image.read_image(original)
     files["bin/grok-demo"] = files["bin/grok"]
-    files["etc/apps.conf"] += b"\nGrok Demo, chat, /bin/grok-demo\n"
+    files["etc/apps.conf"] += b"\nGrok Demo, grok, /bin/grok-demo\n"
     system = image.pack_image(files)
     if image.read_image(system) != files:
         raise ValueError("Demo image failed round-trip check")

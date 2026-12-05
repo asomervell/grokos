@@ -29,6 +29,11 @@ class PackageTests(unittest.TestCase):
             (self.root / name).write_bytes(b"private")
         self.assertEqual(set(package.guest_files(self.root)), {"kernel.bin", "system.img"})
 
+    def test_original_grok_bot_icon_is_copied_unchanged(self):
+        icon = package.make_icon(self.root)
+        self.assertEqual(package.sha256(icon),
+                         "ec87585a25f1a57ec40c28374c96fe6c79fad95f605e4cb528d617939b460716")
+
     def test_modified_guest_image_is_rejected(self):
         (self.root / "system.img").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "hash verification"):
