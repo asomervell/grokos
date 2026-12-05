@@ -1,0 +1,42 @@
+[package]
+name = "grok-native-guest"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "grok-native-guest"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
+vibe-rt = { path = "../../../libs/rt" }
+vibe-gfx = { path = "../../../libs/gfx" }
+vibe-http = { path = "../../../libs/http" }
+vibe-ui = { path = "../../../libs/ui" }
+vibe-app = { path = "../../../libs/app" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
+[profile.dev]
+panic = "abort"
+
+[lints.clippy]
+all = "warn"

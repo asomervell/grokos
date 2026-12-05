@@ -1,0 +1,14 @@
+/target/
+/dist/
+.DS_Store
+__pycache__/
+*.pyc
+.env
+.env.*
+*.img
+*.qcow2
+*.dmg
+*.app/
+*.log
+*.pem
+*.key

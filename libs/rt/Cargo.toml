@@ -1,0 +1,13 @@
+[package]
+name = "vibe-rt"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
+
+[dependencies]
+vibe-abi = { workspace = true }
+vibe-http = { workspace = true }
+vibe-crypto = { workspace = true }
+vibe-tls = { workspace = true }

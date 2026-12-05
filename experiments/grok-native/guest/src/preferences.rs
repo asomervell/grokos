@@ -1,0 +1,511 @@
+//! Locally stored appearance and composer preferences for native Grok.
+
+use alloc::{format, string::String};
+use vibe_rt::{
+    fs::{self, File},
+    process,
+};
+use vibe_ui::{Align, Builder, Icon, Insets, ListItem, Tone, Ui, VecModel, WidgetId};
+
+use crate::ui::Msg;
+
+const PATH: &str = "/data/grok-ui.conf";
+const SECTIONS: [(&str, Icon); 3] = [
+    ("General", Icon::Settings),
+    ("Appearance", Icon::Sun),
+    ("Chat", Icon::Chat),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SendKey {
+    #[default]
+    Enter,
+    CtrlEnter,
+}
+
+impl SendKey {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Enter => "enter",
+            Self::CtrlEnter => "ctrl-enter",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Enter => "Shift+Enter starts a new line.",
+            Self::CtrlEnter => "Enter starts a new line.",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    const OPTIONS: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+    const LABELS: [&str; 3] = ["Follow system", "Paper", "Stone"];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::System => 0,
+            Self::Light => 1,
+            Self::Dark => 2,
+        }
+    }
+
+    fn dark(self, desktop_dark: bool) -> bool {
+        match self {
+            Self::System => desktop_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Settings {
+    send_key: SendKey,
+    appearance: Appearance,
+}
+
+impl Settings {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let (shortcut, appearance) = core::str::from_utf8(bytes).ok()?.split_once('\n')?;
+        let send_key = match shortcut {
+            "enter" => SendKey::Enter,
+            "ctrl-enter" => SendKey::CtrlEnter,
+            _ => return None,
+        };
+        let appearance = match appearance {
+            "" | "system\n" => Appearance::System,
+            "light\n" => Appearance::Light,
+            "dark\n" => Appearance::Dark,
+            _ => return None,
+        };
+        Some(Self {
+            send_key,
+            appearance,
+        })
+    }
+
+    fn encode(self) -> String {
+        format!("{}\n{}\n", self.send_key.name(), self.appearance.name())
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Preferences {
+    settings: Settings,
+    control: Option<PreferenceWidgets>,
+}
+
+#[derive(Debug, Default)]
+struct PreferenceWidgets {
+    navigation: WidgetId,
+    title: WidgetId,
+    body: WidgetId,
+    groups: [WidgetId; 3],
+    headings: [WidgetId; 3],
+    appearance: WidgetId,
+    toggle: WidgetId,
+    help: WidgetId,
+    error: WidgetId,
+}
+
+impl Preferences {
+    pub(crate) fn load() -> Self {
+        Self {
+            settings: read_settings().unwrap_or_default(),
+            control: None,
+        }
+    }
+
+    pub(crate) fn ctrl_enter_only(&self) -> bool {
+        self.settings.send_key == SendKey::CtrlEnter
+    }
+
+    pub(crate) fn open(&mut self, ui: &mut Ui<Msg>, authenticated: bool) {
+        let mut widgets = PreferenceWidgets::default();
+        ui.open_modal(|b| {
+            b.stack().fill().padding(24).children(|b| {
+                // The spacer gives the centered modal its preferred size. The card
+                // stretches to the space the layout can actually fit after a resize.
+                b.spacer().size(752, 490).align(Align::Center);
+                b.card().padding(12).children(|b| {
+                    b.row().fill().align_items(Align::Stretch).children(|b| {
+                        preferences_navigation(b, &mut widgets);
+                        b.separator();
+                        preferences_content(b, self.settings, authenticated, &mut widgets);
+                    });
+                });
+            });
+        });
+        ui.set_selected(widgets.navigation, Some(0));
+        ui.focus(widgets.navigation);
+        self.control = Some(widgets);
+    }
+
+    pub(crate) fn select_section(&self, ui: &mut Ui<Msg>, index: usize) {
+        let (Some(widgets), Some(&(title, _))) = (&self.control, SECTIONS.get(index)) else {
+            return;
+        };
+        ui.set_text(widgets.title, title);
+        for (group, (&panel, &heading)) in widgets.groups.iter().zip(&widgets.headings).enumerate()
+        {
+            ui.set_visible(panel, index == 0 || group == index);
+            ui.set_visible(heading, index == 0);
+        }
+        ui.scroll_to(widgets.body, 0);
+    }
+
+    pub(crate) fn set_ctrl_enter_only(&mut self, value: bool) -> Result<(), String> {
+        let key = if value {
+            SendKey::CtrlEnter
+        } else {
+            SendKey::Enter
+        };
+        self.settings = Settings {
+            send_key: key,
+            ..self.settings
+        };
+        Ok(())
+    }
+
+    pub(crate) fn set_appearance(&mut self, index: usize) -> Result<(), String> {
+        let appearance = *Appearance::OPTIONS
+            .get(index)
+            .ok_or("Choose a valid appearance.")?;
+        self.settings = Settings {
+            appearance,
+            ..self.settings
+        };
+        Ok(())
+    }
+
+    pub(crate) fn encoded(&self) -> String {
+        self.settings.encode()
+    }
+
+    pub(crate) fn apply_appearance(&self, ui: &mut Ui<Msg>, desktop_dark: bool) {
+        let dark = self.settings.appearance.dark(desktop_dark);
+        if ui.theme().dark != dark {
+            ui.set_theme(vibe_app::theme(ui.theme().fonts, dark).scaled(ui.scale()));
+        }
+    }
+
+    pub(crate) fn refresh(&self, ui: &mut Ui<Msg>, error: Option<&str>) {
+        if let Some(widgets) = &self.control {
+            ui.set_selected(widgets.appearance, Some(self.settings.appearance.index()));
+            ui.set_checked(widgets.toggle, self.ctrl_enter_only());
+            ui.set_text(widgets.help, self.settings.send_key.help());
+            ui.set_text(widgets.error, error.unwrap_or_default());
+            ui.set_visible(widgets.error, error.is_some());
+        }
+    }
+
+    pub(crate) fn close(&mut self, ui: &mut Ui<Msg>) {
+        self.control = None;
+        ui.close_modal();
+    }
+}
+
+fn preferences_navigation(b: &mut Builder<'_, Msg>, widgets: &mut PreferenceWidgets) {
+    let items = SECTIONS
+        .iter()
+        .map(|(title, icon)| ListItem::new(title).icon(*icon, Tone::Normal))
+        .collect();
+    b.column()
+        .width(154)
+        .insets(Insets::new(2, 16, 8, 8))
+        .spacing(9)
+        .children(|b| {
+            b.row().insets(Insets::xy(12, 0)).children(|b| {
+                b.caption("Settings");
+            });
+            b.list(VecModel { items })
+                .transparent()
+                .row_height(36)
+                .fill()
+                .on_select(Msg::PreferencesSection)
+                .bind(&mut widgets.navigation);
+        });
+}
+
+fn preferences_content(
+    b: &mut Builder<'_, Msg>,
+    settings: Settings,
+    authenticated: bool,
+    widgets: &mut PreferenceWidgets,
+) {
+    b.column()
+        .fill()
+        .insets(Insets::new(20, 4, 12, 12))
+        .spacing(12)
+        .children(|b| {
+            b.row().spacing(8).children(|b| {
+                b.title(SECTIONS[0].0).fill().bind(&mut widgets.title);
+                b.icon_button(Icon::Close)
+                    .flat()
+                    .tooltip("Close settings (Escape)")
+                    .cancel_button()
+                    .on_click(Msg::ClosePreferences);
+            });
+            b.scroll()
+                .fill()
+                .insets(Insets::new(0, 0, 12, 8))
+                .spacing(15)
+                .bind(&mut widgets.body)
+                .children(|b| {
+                    account_group(b, authenticated, widgets);
+                    appearance_group(b, settings.appearance, widgets);
+                    chat_group(b, settings.send_key, widgets);
+                    b.label("")
+                        .tone(Tone::Danger)
+                        .wrap()
+                        .visible(false)
+                        .bind(&mut widgets.error);
+                });
+        });
+}
+
+fn account_group(b: &mut Builder<'_, Msg>, authenticated: bool, widgets: &mut PreferenceWidgets) {
+    b.column()
+        .spacing(6)
+        .bind(&mut widgets.groups[0])
+        .children(|b| {
+            b.heading("Account").bind(&mut widgets.headings[0]);
+            b.card().padding(12).children(|b| {
+                b.row().spacing(10).children(|b| {
+                    b.icon(Icon::User, 18);
+                    b.label(if authenticated {
+                        "Signed in"
+                    } else {
+                        "Signed out"
+                    })
+                    .fill();
+                    b.button(if authenticated { "Sign out" } else { "Sign in" })
+                        .on_click(if authenticated {
+                            Msg::SignOut
+                        } else {
+                            Msg::Login
+                        });
+                });
+            });
+        });
+}
+
+fn appearance_group(
+    b: &mut Builder<'_, Msg>,
+    appearance: Appearance,
+    widgets: &mut PreferenceWidgets,
+) {
+    b.column()
+        .spacing(6)
+        .bind(&mut widgets.groups[1])
+        .children(|b| {
+            b.heading("Appearance").bind(&mut widgets.headings[1]);
+            b.card().padding(12).children(|b| {
+                b.row().spacing(10).children(|b| {
+                    b.label("Theme").fill();
+                    b.dropdown(&Appearance::LABELS, appearance.index())
+                        .on_select(Msg::SetAppearance)
+                        .bind(&mut widgets.appearance);
+                });
+            });
+        });
+}
+
+fn chat_group(b: &mut Builder<'_, Msg>, send_key: SendKey, widgets: &mut PreferenceWidgets) {
+    b.column()
+        .spacing(6)
+        .bind(&mut widgets.groups[2])
+        .children(|b| {
+            b.heading("Chat").bind(&mut widgets.headings[2]);
+            b.card().padding(12).spacing(6).children(|b| {
+                b.switch(send_key == SendKey::CtrlEnter)
+                    .text("Send with Ctrl+Enter only")
+                    .on_toggle(Msg::SetCtrlEnterOnly)
+                    .bind(&mut widgets.toggle);
+                b.caption(send_key.help()).wrap().bind(&mut widgets.help);
+            });
+        });
+}
+
+fn read_settings() -> Option<Settings> {
+    let file = File::open(PATH).ok()?;
+    let metadata = file.metadata().ok()?;
+    // Read one byte beyond the longest valid encoding to reject oversized files.
+    let mut bytes = [0; b"ctrl-enter\nsystem\n".len() + 1];
+    let len = usize::try_from(metadata.len()).ok()?;
+    if !metadata.is_file() || len >= bytes.len() {
+        return None;
+    }
+    file.read_exact(&mut bytes[..len]).ok()?;
+    if file.read(&mut bytes[len..len + 1]).ok()? != 0 {
+        return None;
+    }
+    Settings::parse(&bytes[..len])
+}
+
+pub(crate) fn persist_settings(contents: &str) -> Result<(), String> {
+    let settings = Settings::parse(contents.as_bytes()).ok_or("Invalid UI settings.")?;
+    save_settings(settings).map_err(|error| {
+        vibe_rt::println!("grok: could not persist UI settings ({error:?})");
+        "Settings could not be saved.".into()
+    })
+}
+
+fn save_settings(settings: Settings) -> vibe_rt::Result<()> {
+    // Separate scratch files keep writes from different windows atomic.
+    let temporary = format!("{PATH}.{}.tmp", process::pid());
+    let file = File::create(&temporary)?;
+    let written = file.write_all(settings.encode().as_bytes());
+    drop(file);
+    let renamed = written.and_then(|()| fs::rename(&temporary, PATH));
+    if let Err(error) = renamed {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    fs::sync()
+}
+
+#[cfg(test)]
+mod tests {
+    use vibe_ui::{Event, Fonts, Key, Modifiers, Size, Theme, Ui, leak_font};
+
+    use super::{Appearance, Preferences, SendKey, Settings, persist_settings};
+    use crate::ui::Msg;
+
+    #[test]
+    fn settings_keeps_selection_and_focus_when_resizing_to_the_minimum_window_size() {
+        let font = leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf"))
+            .expect("bundled font parses");
+        let theme = Theme::dark(Fonts {
+            ui: font,
+            light: font,
+            mono: font,
+        });
+        let mut ui = Ui::new(theme, Size::new(1120, 730));
+        let mut preferences = Preferences::default();
+        preferences.open(&mut ui, true);
+
+        let widgets = preferences.control.as_ref().expect("settings dialog");
+        let navigation = ui.rect(widgets.navigation);
+        let body = ui.rect(widgets.body);
+        assert!(navigation.right() < body.x);
+        assert!(body.bottom() <= ui.size().h);
+        assert_eq!(ui.focused(), Some(widgets.navigation));
+        assert_eq!(ui.selected(widgets.navigation), Some(0));
+        assert!(widgets.groups.iter().all(|&group| ui.is_visible(group)));
+
+        ui.handle_event(
+            Event::KeyDown {
+                key: Key::Down,
+                mods: Modifiers::NONE,
+            },
+            10,
+        );
+        let Some(Msg::PreferencesSection(index)) = ui.next_message() else {
+            panic!("the down arrow should select the Appearance section");
+        };
+        assert_eq!(index, 1);
+        preferences.select_section(&mut ui, index);
+        assert_eq!(ui.text(widgets.title), "Appearance");
+        assert!(ui.is_visible(widgets.appearance));
+        assert!(!ui.is_visible(widgets.toggle));
+
+        ui.focus(widgets.appearance);
+        ui.handle_event(Event::Resize(Size::new(665, 420)), 20);
+        let shrunk_body = ui.rect(widgets.body);
+        assert!(shrunk_body.w < body.w && shrunk_body.h < body.h);
+        assert!(shrunk_body.right() < ui.size().w);
+        assert!(shrunk_body.bottom() < ui.size().h);
+        assert_eq!(ui.selected(widgets.navigation), Some(1));
+        assert_eq!(ui.focused(), Some(widgets.appearance));
+        assert_eq!(ui.text(widgets.title), "Appearance");
+
+        ui.handle_event(
+            Event::KeyDown {
+                key: Key::Escape,
+                mods: Modifiers::NONE,
+            },
+            30,
+        );
+        assert!(matches!(ui.next_message(), Some(Msg::ClosePreferences)));
+        preferences.close(&mut ui);
+        assert!(!ui.modal_open());
+    }
+
+    #[test]
+    fn appearance_and_send_shortcut_round_trip() {
+        for appearance in Appearance::OPTIONS {
+            for send_key in [SendKey::Enter, SendKey::CtrlEnter] {
+                let settings = Settings {
+                    send_key,
+                    appearance,
+                };
+                assert_eq!(
+                    Settings::parse(settings.encode().as_bytes()),
+                    Some(settings)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn preference_changes_update_memory_before_persistence() {
+        let mut preferences = Preferences::default();
+        preferences
+            .set_ctrl_enter_only(true)
+            .expect("valid shortcut");
+        preferences.set_appearance(2).expect("valid appearance");
+        assert!(preferences.ctrl_enter_only());
+        assert_eq!(preferences.encoded(), "ctrl-enter\ndark\n");
+
+        assert!(preferences.set_appearance(3).is_err());
+        assert_eq!(preferences.encoded(), "ctrl-enter\ndark\n");
+
+        preferences
+            .set_ctrl_enter_only(false)
+            .expect("valid shortcut");
+        preferences.set_appearance(1).expect("valid appearance");
+        assert_eq!(preferences.encoded(), "enter\nlight\n");
+    }
+
+    #[test]
+    fn persistence_rejects_invalid_settings_before_opening_a_file() {
+        for contents in ["", "enter", "enter\nunknown\n", "enter\ndark\nextra", "\0"] {
+            assert_eq!(
+                persist_settings(contents).unwrap_err(),
+                "Invalid UI settings."
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_shortcut_setting_inherits_the_desktop_appearance() {
+        assert_eq!(
+            Settings::parse(b"ctrl-enter\n"),
+            Some(Settings {
+                send_key: SendKey::CtrlEnter,
+                appearance: Appearance::System,
+            }),
+        );
+        assert_eq!(Settings::parse(b"ctrl-enter\nenter\n"), None);
+        assert_eq!(Settings::parse(b"ctrl"), None);
+    }
+}

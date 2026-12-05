@@ -1,0 +1,8 @@
+{
+  "files": ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "experiments/grok-native/desktop.py", "experiments/grok-native/desktop_run.py", "experiments/grok-native/guest/Cargo.toml", "experiments/grok-native/guest/Cargo.lock"],
+  "tracked_trees": ["assets", "boot", "kernel", "libs", "user", "xtask", "experiments/grok-native/guest/src"],
+  "source_trees": ["distribution"],
+  "source_suffixes": [".py", ".sh", ".swift", ".m", ".h", ".c", ".rs", ".toml", ".json", ".md", ".txt", ".plist", ".entitlements", ".yml", ".yaml"],
+  "source_names": ["LICENSE", "COPYING", "NOTICE"],
+  "excluded_parts": [".git", ".venv", "__pycache__", "target", "node_modules", "results", "screenshots", "dist", "build"]
+}
