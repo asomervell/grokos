@@ -8,7 +8,8 @@ GPL-2.0-or-later executable, not part of the Apache-licensed GrokOS additions.
 
 `build.sh` requires Apple Silicon, Xcode Command Line Tools, Python 3.12+, CMake,
 pkg-config and a network connection. Build products stay in
-`target/grokos-runtime` (or `$GROKOS_RUNTIME_BUILD`). Dependencies are built from
+`target/grokos-runtime` in the repository, or beside `runtime/` in an unpacked
+source archive. `$GROKOS_RUNTIME_BUILD` overrides either default. Dependencies are built from
 the pinned source archives in `dependencies.json`, with macOS 13 as the deployment
 target. QEMU 11.1.4 is pinned by SHA-256. All non-system libraries are static.
 
@@ -22,3 +23,15 @@ Ship the `licenses/` output with the app and publish the corresponding
 source archives, checksums, this build recipe and patches, allowing users to
 rebuild QEMU and relink it with modified LGPL GLib. Apple system frameworks are
 provided by macOS. Do not replace this source artifact with source links alone.
+
+To rebuild from the release source archive:
+
+```sh
+mkdir grokos-runtime-source
+tar -xf grokos-runtime-sources.tar -C grokos-runtime-source
+cd grokos-runtime-source
+./runtime/build.sh
+```
+
+Set `PYTHON` to a Python 3.12+ executable if `python3` is older. The unpacked
+archives are reused; build outputs and licenses remain inside this directory.

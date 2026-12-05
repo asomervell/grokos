@@ -1,9 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 recipe="$(cd "$(dirname "$0")" && pwd)"
-repository="$(cd "$recipe/../../.." && pwd)"
-root="${GROKOS_RUNTIME_BUILD:-$repository/target/grokos-runtime}"
+if [ -f "$recipe/../sources/qemu-11.1.4.tar.xz" ]; then
+    default_root="$(cd "$recipe/.." && pwd)"
+else
+    repository="$(cd "$recipe/../../.." && pwd)"
+    default_root="$repository/target/grokos-runtime"
+fi
+root="${GROKOS_RUNTIME_BUILD:-$default_root}"
 mkdir -p "$root"
+root="$(cd "$root" && pwd)"
 cd "$root"
 if [ "$(du -sk "$root" | awk '{print $1}')" -gt 2097152 ]; then
     echo "Runtime build cache exceeds 2 GiB; remove disposable build products before continuing." >&2

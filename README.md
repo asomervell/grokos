@@ -2,9 +2,9 @@
 
 A full Rust operating system with a native Grok desktop, based on [vibeOS](https://github.com/DimitriFourny/vibeOS). Stone and Paper themes, live conversations, and account switching.
 
-![Native GrokOS desktop with fictional demo conversations](docs/screenshots/grokos-stone.png)
+![Native GrokOS desktop with fictional demo conversations](docs/screenshots/grokos-stone.jpg)
 
-[Paper](docs/screenshots/grokos-paper.png) · [Activity](docs/screenshots/grokos-activity.png)
+[Paper](docs/screenshots/grokos-paper.jpg) · [Activity](docs/screenshots/grokos-activity.jpg)
 
 ## Install
 
