@@ -84,8 +84,9 @@ impl LiveReplies {
     }
 
     pub(crate) fn reconnect(&mut self) {
-        self.snapshot = None;
-        self.pending.clear();
+        // A transport restart is not a deletion or a generation reset. Keep the
+        // last known generation (zero wire generations inherit it) and pending
+        // bodies until an authoritative row or an explicit clear replaces them.
     }
 
     pub(crate) fn apply(
@@ -142,10 +143,25 @@ impl LiveReplies {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn reconcile(
         &mut self,
         generation: u64,
         updated_through: u64,
+        messages: &mut Vec<Message>,
+    ) {
+        let revisions: Vec<_> = messages
+            .iter()
+            .filter_map(|row| row.sequence.map(|seq| (seq, updated_through)))
+            .collect();
+        self.reconcile_snapshot(generation, updated_through, &revisions, messages);
+    }
+
+    pub(crate) fn reconcile_snapshot(
+        &mut self,
+        generation: u64,
+        updated_through: u64,
+        row_revisions: &[(u64, u64)],
         messages: &mut Vec<Message>,
     ) {
         let generation = if generation == 0 {
@@ -161,7 +177,16 @@ impl LiveReplies {
         }
         self.pending.retain(|row| {
             row.generation > generation
-                || row.generation == generation && row.stamp > updated_through
+                || row.generation == generation
+                    && !messages.iter().any(|message| {
+                        message.sequence == Some(row.sequence)
+                            && message.role == "assistant"
+                            && (row.message.streaming || !message.streaming)
+                            && (message == &row.message
+                                || row_revisions
+                                    .iter()
+                                    .any(|&(seq, stamp)| seq == row.sequence && stamp >= row.stamp))
+                    })
         });
         self.gateway_pending.retain(|draft| {
             !messages
@@ -260,6 +285,7 @@ pub(crate) struct Updates {
     pub(crate) turn_failures: u64,
     pub(crate) transcript: bool,
     pub(crate) reset_transcript: bool,
+    pub(crate) clear_live_replies: bool,
     pub(crate) inline_replies: Vec<InlineReply>,
     pub(crate) roster: bool,
     pub(crate) turn: Option<Option<TurnState>>,
@@ -509,6 +535,8 @@ impl Mailbox {
             self.watermark = None;
             self.updates.transcript = true;
             self.updates.reset_transcript = true;
+            self.updates.clear_live_replies |=
+                frame.get("cleared").is_some_and(|item| self.matches(item));
             self.updates.inline_replies.clear();
         } else if let Some(failure) = frame.get("turnFailed").filter(|item| self.matches(item)) {
             self.note_selected_frame();
@@ -584,6 +612,7 @@ impl Mailbox {
         if !deletes.is_empty() {
             self.updates.transcript = true;
             self.updates.reset_transcript = true;
+            self.updates.clear_live_replies = true;
             self.updates.inline_replies.clear();
         } else {
             let needs_snapshot = self.decode_inline_rows(generation, previous, entries);

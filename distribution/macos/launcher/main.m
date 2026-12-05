@@ -28,6 +28,23 @@ static BOOL ValidLoginURL(NSString *value) {
     return query[@"challenge"] && query[@"uuid"] && [challenge evaluateWithObject:query[@"challenge"]] && [uuid evaluateWithObject:query[@"uuid"]];
 }
 
+static BOOL ValidBrowserURL(NSString *value) {
+    if (ValidLoginURL(value)) return YES;
+    if (![value isKindOfClass:NSString.class]) return NO;
+    return [value isEqualToString:@"https://cursor.com/dashboard?tab=billing"] ||
+           [value isEqualToString:@"https://cursor.com/dashboard/spending"];
+}
+
+static NSString *BrowserRequestKey(NSString *url, id requestID) {
+    if (![requestID isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)requestID) == CFBooleanGetTypeID() ||
+        strcmp([requestID objCType], @encode(double)) == 0 ||
+        strcmp([requestID objCType], @encode(float)) == 0) return url;
+    unsigned long long value = [requestID unsignedLongLongValue];
+    if (value == 0 || [requestID compare:@(value)] != NSOrderedSame) return url;
+    return [NSString stringWithFormat:@"request:%llu:%@", value, url];
+}
+
 static NSString *Digest(NSData *data) {
     unsigned char hash[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(data.bytes, (CC_LONG)data.length, hash);
@@ -192,9 +209,10 @@ static int AvailablePort(void) {
     if (!error && self.responseAllowed) {
         id json = [NSJSONSerialization JSONObjectWithData:self.responseData options:0 error:nil];
         NSString *url = [json isKindOfClass:NSDictionary.class] ? json[@"url"] : nil;
-        if (ValidLoginURL(url) && ![self.opened containsObject:url]) {
+        NSString *requestKey = ValidBrowserURL(url) ? BrowserRequestKey(url, json[@"requestId"]) : nil;
+        if (requestKey && ![self.opened containsObject:requestKey]) {
             if (self.opened.count == 32) [self.opened removeObjectAtIndex:0];
-            [self.opened addObject:url];
+            [self.opened addObject:requestKey];
             [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]];
         }
     }
@@ -229,7 +247,40 @@ static int SelfTest(void) {
         [good stringByReplacingOccurrencesOfString:@"cursor.com/" withString:@"cursor.com:443/"]];
     if (!ValidLoginURL(good)) return 1;
     for (NSString *value in bad) if (ValidLoginURL(value)) return 2;
-    puts("Launcher URL validation: 10 checks passed");
+    NSArray *accountLinks = @[@"https://cursor.com/dashboard?tab=billing",
+                              @"https://cursor.com/dashboard/spending"];
+    for (NSString *value in accountLinks) {
+        if (!ValidBrowserURL(value) || ValidLoginURL(value)) return 3;
+    }
+    NSArray *badAccountLinks = @[@"http://cursor.com/dashboard?tab=billing",
+        @"https://cursor.com.evil/dashboard?tab=billing",
+        @"https://user@cursor.com/dashboard?tab=billing",
+        @"https://cursor.com:443/dashboard?tab=billing",
+        @"https://cursor.com/dashboard?tab=billing&extra=1",
+        @"https://cursor.com/dashboard?tab=billing#fragment",
+        @"https://cursor.com/dashboard?tab=billing#",
+        @"https://cursor.com/dashboard?tab=%62illing",
+        @"https://cursor.com/dashboard?tab=billing&tab=billing",
+        @"https://cursor.com/dashboard/spending?",
+        @"https://cursor.com/dashboard/spending/",
+        @"https://cursor.com/dashboard/spending#",
+        @" https://cursor.com/dashboard/spending",
+        @"https://cursor.com/dashboard/spending\n",
+        @"https://cursor.com/dashboard/spending\x7f",
+        @"https://CURSOR.COM/dashboard/spending"];
+    if (!ValidBrowserURL(good)) return 4;
+    for (NSString *value in bad) if (ValidBrowserURL(value)) return 5;
+    for (NSString *value in badAccountLinks) if (ValidBrowserURL(value)) return 6;
+    if (ValidBrowserURL((NSString *)@42)) return 7;
+    NSString *billing = accountLinks.firstObject;
+    if ([BrowserRequestKey(billing, @1) isEqualToString:BrowserRequestKey(billing, @2)]) return 8;
+    if (![BrowserRequestKey(billing, @1) isEqualToString:BrowserRequestKey(billing, @1)]) return 9;
+    if ([BrowserRequestKey(billing, @1) isEqualToString:BrowserRequestKey(accountLinks.lastObject, @1)]) return 10;
+    for (id requestID in @[@0, @(-1), @YES, @1.5, @"2", NSNull.null]) {
+        if (![BrowserRequestKey(billing, requestID) isEqualToString:billing]) return 11;
+    }
+    printf("Launcher URL validation: %lu checks passed\n",
+           (unsigned long)(1 + bad.count + accountLinks.count + 1 + bad.count + badAccountLinks.count + 1 + 9));
     return 0;
 }
 int main(int argc, const char *argv[]) {

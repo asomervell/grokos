@@ -81,6 +81,8 @@ pub enum Icon {
     Monitor,
     Shield,
     ChartBars,
+    Microphone,
+    VoiceWave,
 }
 
 impl Icon {
@@ -143,6 +145,8 @@ impl Icon {
         Icon::Monitor,
         Icon::Shield,
         Icon::ChartBars,
+        Icon::Microphone,
+        Icon::VoiceWave,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -205,6 +209,8 @@ impl Icon {
         "monitor",
         "shield",
         "chart-bars",
+        "microphone",
+        "voice-wave",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
@@ -273,6 +279,31 @@ fn dot(path: &mut Path, x: f32, y: f32, r: f32) {
 pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
     use Icon::*;
     match icon {
+        Microphone => {
+            let mut capsule = p();
+            capsule.rounded_rect(8.0, 2.5, 8.0, 13.0, 4.0);
+            stroke(ops, capsule);
+            let mut stand = p();
+            stand
+                .move_to(5.0, 10.5)
+                .line_to(5.0, 12.0)
+                .quad_to(5.0, 19.0, 12.0, 19.0)
+                .quad_to(19.0, 19.0, 19.0, 12.0)
+                .line_to(19.0, 10.5);
+            stroke(ops, stand);
+            stroke(ops, polyline(&[(12.0, 19.0), (12.0, 22.0)]));
+        }
+        VoiceWave => {
+            for (x, top, bottom) in [
+                (4.0, 9.0, 15.0),
+                (8.0, 5.0, 19.0),
+                (12.0, 2.0, 22.0),
+                (16.0, 5.0, 19.0),
+                (20.0, 9.0, 15.0),
+            ] {
+                stroke(ops, polyline(&[(x, top), (x, bottom)]));
+            }
+        }
         Grok => {} // Branded raster artwork is drawn by IconCache.
         Monitor => {
             let mut screen = p();

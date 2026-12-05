@@ -4,7 +4,7 @@ use alloc::string::String;
 
 use vibe_gfx::{Color, Rect, Size};
 
-use super::{hover_mix, Action, ButtonStyle, State, WCx, WEvent};
+use super::{Action, ButtonStyle, State, WCx, WEvent, hover_mix};
 use crate::anim::Anim;
 use crate::event::{Key, MouseButton};
 use crate::icons::Icon;
@@ -52,17 +52,33 @@ impl Button {
         }
         let (base, hover, pressed, fg) = match self.style {
             ButtonStyle::Primary => (c.accent, c.accent_hover, c.accent_pressed, c.on_accent),
-            ButtonStyle::Secondary => (c.control, c.control_hover, c.control_pressed, c.text),
-            ButtonStyle::Destructive => (c.danger, c.danger_hover, c.danger_hover.lerp(Color::BLACK, 30), c.on_danger),
+            ButtonStyle::Secondary => {
+                (c.control, c.control_hover, c.control_pressed, c.text)
+            }
+            ButtonStyle::Capsule => (c.text.fade(10), c.text.fade(20), c.text.fade(51), c.text),
+            ButtonStyle::Destructive => (
+                c.danger,
+                c.danger_hover,
+                c.danger_hover.lerp(Color::BLACK, 30),
+                c.on_danger,
+            ),
             ButtonStyle::Flat => (Color::TRANSPARENT, c.hover, c.pressed, c.text),
             ButtonStyle::Tile { selected } => (
-                if selected { c.control } else { Color::TRANSPARENT },
+                if selected {
+                    c.control
+                } else {
+                    Color::TRANSPARENT
+                },
                 if selected { c.control_hover } else { c.control },
                 c.control_pressed,
                 c.text,
             ),
         };
-        let bg = if s.pressed { pressed } else { hover_mix(base, hover, s.hover) };
+        let bg = if s.pressed {
+            pressed
+        } else {
+            hover_mix(base, hover, s.hover)
+        };
         (bg, fg)
     }
 
@@ -70,7 +86,7 @@ impl Button {
         let (bg, fg) = self.colors(p.t, s);
         let rad = if matches!(self.style, ButtonStyle::Tile { .. }) {
             p.t.radius_large
-        } else if self.text.is_empty() {
+        } else if self.text.is_empty() || self.style == ButtonStyle::Capsule {
             r.w.min(r.h) as f32 * 0.5
         } else {
             p.t.radius
@@ -85,7 +101,11 @@ impl Button {
             }
         } else {
             let tw = TextRole::Body.measure(p.t, &self.text);
-            let iw = if self.icon.is_some() { isz + p.t.px(ICON_GAP) } else { 0 };
+            let iw = if self.icon.is_some() {
+                isz + p.t.px(ICON_GAP)
+            } else {
+                0
+            };
             let total = tw + iw as f32;
             let mut x = r.x + iround((r.w as f32 - total) * 0.5).max(p.t.control_padding / 2);
             if let Some(i) = self.icon {
@@ -93,7 +113,14 @@ impl Button {
                 x += iw;
             }
             let b = TextRole::Body.baseline_in(p.t, r.y, r.h);
-            p.text_elided(TextRole::Body, x, b, &self.text, r.right() - x - p.t.px(4), fg);
+            p.text_elided(
+                TextRole::Body,
+                x,
+                b,
+                &self.text,
+                r.right() - x - p.t.px(4),
+                fg,
+            );
         }
         if s.focused && s.ring {
             p.focus_ring(r, rad);
@@ -102,14 +129,23 @@ impl Button {
 
     pub fn event(&mut self, e: &WEvent<'_>, cx: &mut WCx<'_>) -> bool {
         match *e {
-            WEvent::Down { button: MouseButton::Left, .. } => true,
-            WEvent::Up { pos, button: MouseButton::Left } => {
+            WEvent::Down {
+                button: MouseButton::Left,
+                ..
+            } => true,
+            WEvent::Up {
+                pos,
+                button: MouseButton::Left,
+            } => {
                 if cx.rect.contains(pos) {
                     cx.action(Action::Click);
                 }
                 true
             }
-            WEvent::Key { key: Key::Enter | Key::Char(' '), mods } if !mods.ctrl && !mods.alt => {
+            WEvent::Key {
+                key: Key::Enter | Key::Char(' '),
+                mods,
+            } if !mods.ctrl && !mods.alt => {
                 cx.action(Action::Click);
                 true
             }
@@ -133,11 +169,20 @@ const TRACK_H: i32 = 20;
 
 impl Check {
     pub fn new(text: &str, checked: bool, switch: bool) -> Check {
-        Check { text: String::from(text), checked, switch, anim: Anim::new(if checked { 255 } else { 0 }) }
+        Check {
+            text: String::from(text),
+            checked,
+            switch,
+            anim: Anim::new(if checked { 255 } else { 0 }),
+        }
     }
 
     fn indicator(&self, t: &Theme) -> Size {
-        if self.switch { Size::new(t.px(TRACK_W), t.px(TRACK_H)) } else { Size::new(t.px(BOX), t.px(BOX)) }
+        if self.switch {
+            Size::new(t.px(TRACK_W), t.px(TRACK_H))
+        } else {
+            Size::new(t.px(BOX), t.px(BOX))
+        }
     }
 
     pub fn measure(&self, t: &Theme) -> Size {
@@ -147,7 +192,10 @@ impl Check {
         if self.text.is_empty() {
             return Size::new(ind.w, h);
         }
-        Size::new(ind.w + t.px(9) + ceil(TextRole::Body.measure(t, &self.text)) as i32, h)
+        Size::new(
+            ind.w + t.px(9) + ceil(TextRole::Body.measure(t, &self.text)) as i32,
+            h,
+        )
     }
 
     pub fn set(&mut self, on: bool, now: u64) -> bool {
@@ -155,7 +203,11 @@ impl Check {
             return false;
         }
         self.checked = on;
-        self.anim.set(if on { 255 } else { 0 }, now, if self.switch { 150 } else { 110 })
+        self.anim.set(
+            if on { 255 } else { 0 },
+            now,
+            if self.switch { 150 } else { 110 },
+        )
     }
 
     pub fn paint(&self, p: &mut Painter<'_, '_>, r: Rect, s: State) {
@@ -165,8 +217,16 @@ impl Check {
         let c = p.t.colors;
         let th = ind.h;
         if self.switch {
-            let off = if p.t.dark { c.control_hover } else { c.border_strong };
-            let on = if s.hover > 0 && s.enabled { hover_mix(c.accent, c.accent_hover, s.hover) } else { c.accent };
+            let off = if p.t.dark {
+                c.control_hover
+            } else {
+                c.border_strong
+            };
+            let on = if s.hover > 0 && s.enabled {
+                hover_mix(c.accent, c.accent_hover, s.hover)
+            } else {
+                c.accent
+            };
             let mut track = off.lerp(on, t);
             if !s.enabled {
                 track = track.fade(110);
@@ -179,16 +239,29 @@ impl Check {
             let knob = c.text.lerp(c.on_accent, t);
             let f = |v: f32| p.t.pxf(v);
             p.c.fill_circle(kx, ky + f(0.6), f(8.2), Color::rgba(0, 0, 0, 40));
-            p.c.fill_circle(kx, ky, f(7.5), if s.enabled { knob } else { knob.fade(200) });
+            p.c.fill_circle(
+                kx,
+                ky,
+                f(7.5),
+                if s.enabled { knob } else { knob.fade(200) },
+            );
             if s.focused && s.ring {
                 p.focus_ring(ir, th as f32 * 0.5);
             }
         } else {
             let rad = p.t.pxf(6.5);
-            let border = if s.enabled { hover_mix(c.border_strong, c.accent, s.hover / 2) } else { c.border };
+            let border = if s.enabled {
+                hover_mix(c.border_strong, c.accent, s.hover / 2)
+            } else {
+                c.border
+            };
             p.panel(ir, rad, c.input, border);
             if t > 0 {
-                let fill = if s.enabled { hover_mix(c.accent, c.accent_hover, s.hover) } else { c.text_disabled };
+                let fill = if s.enabled {
+                    hover_mix(c.accent, c.accent_hover, s.hover)
+                } else {
+                    c.text_disabled
+                };
                 p.c.fill_rounded_rect(ir, rad, fill.fade(t));
                 p.icon(Icon::Check, ir, p.t.px(14), c.on_accent.fade(t));
             }
@@ -215,14 +288,23 @@ impl Check {
 
     pub fn event(&mut self, e: &WEvent<'_>, cx: &mut WCx<'_>) -> bool {
         match *e {
-            WEvent::Down { button: MouseButton::Left, .. } => true,
-            WEvent::Up { pos, button: MouseButton::Left } => {
+            WEvent::Down {
+                button: MouseButton::Left,
+                ..
+            } => true,
+            WEvent::Up {
+                pos,
+                button: MouseButton::Left,
+            } => {
                 if cx.rect.contains(pos) {
                     self.toggle(cx);
                 }
                 true
             }
-            WEvent::Key { key: Key::Char(' '), mods } if !mods.ctrl => {
+            WEvent::Key {
+                key: Key::Char(' '),
+                mods,
+            } if !mods.ctrl => {
                 self.toggle(cx);
                 true
             }

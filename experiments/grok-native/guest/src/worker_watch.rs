@@ -7,9 +7,9 @@ use crate::{
 impl Worker {
     pub(super) fn apply_watch(&mut self, updates: Updates) {
         let disconnected = self.sync.stream_connected && updates.connected == Some(false);
-        if updates.reset_transcript {
+        if updates.clear_live_replies {
             self.live_replies = LiveReplies::default();
-        } else if disconnected {
+        } else if updates.reset_transcript || disconnected {
             self.live_replies.reconnect();
         }
         if updates.reset_transcript || disconnected {
@@ -40,6 +40,7 @@ impl Worker {
                 interim_updates += u64::from(interim);
                 revisions += u64::from(revised);
                 gateway_revisions += u64::from(revised);
+                self.reply_progress();
                 self.collect_attachments();
                 self.shared.when_idle(|| self.publish_state(false));
             }
@@ -50,6 +51,7 @@ impl Worker {
                     inline_updates += 1;
                     interim_updates += u64::from(interim);
                     revisions += u64::from(revised);
+                    self.reply_progress();
                     self.collect_attachments();
                     self.shared.when_idle(|| self.publish_state(false));
                 }

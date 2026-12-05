@@ -338,3 +338,55 @@ fn reconnect_and_cursor_reset_reconcile_without_the_old_stream() {
     assert_eq!(mailbox.updates.data_frames, 0);
     assert!(mailbox.updates.roster && mailbox.updates.transcript);
 }
+
+#[test]
+fn inline_reply_survives_reconnect_until_snapshot_contains_its_row() {
+    let mut live = LiveReplies::default();
+    let mut visible = Vec::new();
+    live.reconcile(4, 10, &mut visible);
+    live.apply(reply(4, 8, 11, "Fresh reply"), &mut visible);
+    live.reconnect();
+    let mut stale = Vec::new();
+    live.reconcile(0, 12, &mut stale);
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].text, "Fresh reply");
+    let mut persisted = vec![reply(4, 8, 12, "Fresh reply").message];
+    live.reconcile(4, 12, &mut persisted);
+    assert_eq!(persisted.len(), 1);
+    assert!(live.pending.is_empty());
+}
+
+#[test]
+fn advanced_watermark_without_reply_body_cannot_remove_visible_reply() {
+    let mut live = LiveReplies::default();
+    let mut visible = Vec::new();
+    live.reconcile(2, 10, &mut visible);
+    live.apply(reply(2, 8, 11, "Fresh reply"), &mut visible);
+    let mut missing = Vec::new();
+    live.reconcile(2, 20, &mut missing);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].text, "Fresh reply");
+    let mut new_generation = Vec::new();
+    live.reconcile(3, 1, &mut new_generation);
+    assert!(new_generation.is_empty());
+    assert!(live.pending.is_empty());
+}
+
+#[test]
+fn per_row_revision_prevents_unrelated_watermark_from_acknowledging_old_body() {
+    let mut live = LiveReplies::default();
+    let mut visible = vec![reply(2, 9, 10, "Old body").message];
+    live.reconcile_snapshot(2, 10, &[(9, 10)], &mut visible);
+    live.apply(reply(2, 9, 20, "New body"), &mut visible);
+    let mut stale = vec![
+        reply(2, 9, 10, "Old body").message,
+        reply(2, 10, 21, "Other row").message,
+    ];
+    live.reconcile_snapshot(2, 21, &[(9, 10), (10, 21)], &mut stale);
+    assert_eq!(stale[0].text, "New body");
+    assert_eq!(live.pending.len(), 1);
+    let mut authoritative = vec![reply(2, 9, 22, "Later server edit").message];
+    live.reconcile_snapshot(2, 22, &[(9, 22)], &mut authoritative);
+    assert_eq!(authoritative[0].text, "Later server edit");
+    assert!(live.pending.is_empty());
+}

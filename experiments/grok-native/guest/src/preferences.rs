@@ -11,7 +11,11 @@ use vibe_ui::{
     Tone, Ui, WidgetId,
 };
 
-use crate::ui::Msg;
+use crate::{model::AppState, ui::Msg};
+
+#[path = "preferences_account.rs"]
+mod account_view;
+pub(crate) use account_view::initials as account_initials;
 
 const PATH: &str = "/data/grok-ui.conf";
 const SECTIONS: [(&str, Icon); 6] = [
@@ -118,6 +122,9 @@ impl Settings {
 pub(crate) struct Preferences {
     settings: Settings,
     control: Option<PreferenceWidgets>,
+    account_snapshot: Option<account_view::Snapshot>,
+    account_view: account_view::AccountView,
+    editing_name: bool,
 }
 
 #[derive(Debug, Default)]
@@ -132,6 +139,8 @@ struct PreferenceWidgets {
     help: WidgetId,
     error: WidgetId,
     section_note: WidgetId,
+    account: WidgetId,
+    usage: WidgetId,
 }
 
 impl Preferences {
@@ -139,6 +148,9 @@ impl Preferences {
         Self {
             settings: read_settings().unwrap_or_default(),
             control: None,
+            account_snapshot: None,
+            account_view: account_view::AccountView::default(),
+            editing_name: false,
         }
     }
 
@@ -146,8 +158,10 @@ impl Preferences {
         self.settings.send_key == SendKey::CtrlEnter
     }
 
-    pub(crate) fn open(&mut self, ui: &mut Ui<Msg>, authenticated: bool) {
+    pub(crate) fn open(&mut self, ui: &mut Ui<Msg>, state: &AppState) {
+        self.editing_name = false;
         let mut widgets = PreferenceWidgets::default();
+        let mut account = account_view::AccountView::default();
         ui.open_modal(|b| {
             b.stack().fill().padding(22).children(|b| {
                 // The spacer gives the centered modal its preferred size. The card
@@ -157,7 +171,7 @@ impl Preferences {
                     b.row().fill().align_items(Align::Stretch).children(|b| {
                         preferences_navigation(b, &mut widgets);
                         b.separator();
-                        preferences_content(b, self.settings, authenticated, &mut widgets);
+                        preferences_content(b, self.settings, state, &mut widgets, &mut account);
                     });
                 });
             });
@@ -165,6 +179,65 @@ impl Preferences {
         ui.set_selected(widgets.navigation, Some(0));
         ui.focus(widgets.navigation);
         self.control = Some(widgets);
+        self.account_snapshot = Some(account_view::Snapshot::from_state(state));
+        self.account_view = account;
+        self.account_view.paint(ui);
+    }
+
+    pub(crate) fn update_account(&mut self, ui: &mut Ui<Msg>, state: &AppState) {
+        let Some(widgets) = &self.control else {
+            return;
+        };
+        if self
+            .account_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.matches(state))
+        {
+            return;
+        }
+        if self
+            .account_snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.identity_changed(state))
+        {
+            self.editing_name = false;
+        }
+        let editing_text = (self.editing_name && self.account_view.name_input != WidgetId::NONE)
+            .then(|| String::from(ui.text(self.account_view.name_input)));
+        let editing_focused = ui.focused() == Some(self.account_view.name_input);
+        let mut account = account_view::AccountView::default();
+        ui.rebuild(widgets.account, |b| {
+            account = account_view::AccountView::build(b, state, self.editing_name)
+        });
+        self.account_snapshot = Some(account_view::Snapshot::from_state(state));
+        self.account_view = account;
+        if let Some(text) = editing_text {
+            ui.set_text(self.account_view.name_input, &text);
+            if editing_focused {
+                ui.focus(self.account_view.name_input);
+            }
+        }
+        self.account_view.paint(ui);
+        ui.rebuild(widgets.usage, |b| account_view::usage(b, state));
+    }
+
+    pub(crate) fn edit_name(&mut self, ui: &mut Ui<Msg>, state: &AppState, editing: bool) {
+        self.editing_name = editing;
+        self.account_snapshot = None;
+        self.update_account(ui, state);
+        if editing {
+            ui.focus(self.account_view.name_input);
+            let len = ui.text(self.account_view.name_input).len();
+            ui.select_text(self.account_view.name_input, 0..len);
+        }
+    }
+
+    pub(crate) fn edited_name(&self, ui: &Ui<Msg>) -> String {
+        ui.text(self.account_view.name_input).trim().into()
+    }
+
+    pub(crate) fn redraw_account(&self, ui: &mut Ui<Msg>) {
+        self.account_view.paint(ui);
     }
 
     pub(crate) fn select_section(&self, ui: &mut Ui<Msg>, index: usize) {
@@ -185,7 +258,8 @@ impl Preferences {
             _ => "",
         };
         ui.set_text(widgets.section_note, note);
-        ui.set_visible(widgets.section_note, index != 0);
+        ui.set_visible(widgets.section_note, index != 0 && index != 4);
+        ui.set_visible(widgets.usage, index == 4);
         ui.scroll_to(widgets.body, 0);
     }
 
@@ -302,8 +376,9 @@ fn preferences_navigation(b: &mut Builder<'_, Msg>, widgets: &mut PreferenceWidg
 fn preferences_content(
     b: &mut Builder<'_, Msg>,
     settings: Settings,
-    authenticated: bool,
+    state: &AppState,
     widgets: &mut PreferenceWidgets,
+    account: &mut account_view::AccountView,
 ) {
     b.column()
         .fill()
@@ -328,8 +403,12 @@ fn preferences_content(
                         .wrap()
                         .visible(false)
                         .bind(&mut widgets.section_note);
-                    account_group(b, authenticated, widgets);
+                    account_group(b, state, widgets, account);
                     appearance_group(b, settings, widgets);
+                    b.column()
+                        .visible(false)
+                        .bind(&mut widgets.usage)
+                        .children(|b| account_view::usage(b, state));
                     b.label("")
                         .tone(Tone::Danger)
                         .wrap()
@@ -339,28 +418,19 @@ fn preferences_content(
         });
 }
 
-fn account_group(b: &mut Builder<'_, Msg>, authenticated: bool, widgets: &mut PreferenceWidgets) {
+fn account_group(
+    b: &mut Builder<'_, Msg>,
+    state: &AppState,
+    widgets: &mut PreferenceWidgets,
+    account: &mut account_view::AccountView,
+) {
     b.column()
-        .spacing(6)
+        .spacing(8)
         .bind(&mut widgets.groups[0])
         .children(|b| {
             b.caption("Account").bind(&mut widgets.headings[0]);
-            b.card().padding(16).children(|b| {
-                b.row().spacing(10).children(|b| {
-                    b.icon(Icon::User, 32);
-                    b.label(if authenticated {
-                        "Signed in"
-                    } else {
-                        "Signed out"
-                    })
-                    .fill();
-                    b.button(if authenticated { "Sign out" } else { "Sign in" })
-                        .on_click(if authenticated {
-                            Msg::SignOut
-                        } else {
-                            Msg::Login
-                        });
-                });
+            b.column().bind(&mut widgets.account).children(|b| {
+                *account = account_view::AccountView::build(b, state, false);
             });
         });
 }
@@ -449,7 +519,13 @@ mod tests {
         });
         let mut ui = Ui::new(theme, Size::new(1120, 730));
         let mut preferences = Preferences::default();
-        preferences.open(&mut ui, true);
+        preferences.open(
+            &mut ui,
+            &crate::model::AppState {
+                authenticated: true,
+                ..Default::default()
+            },
+        );
 
         let widgets = preferences.control.as_ref().expect("settings dialog");
         let navigation = ui.rect(widgets.navigation);
@@ -582,5 +658,110 @@ mod tests {
         );
         assert_eq!(Settings::parse(b"ctrl-enter\nenter\n"), None);
         assert_eq!(Settings::parse(b"ctrl"), None);
+    }
+
+    fn account_ui() -> (Ui<Msg>, Preferences, crate::model::AppState) {
+        let font = leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf"))
+            .expect("bundled font parses");
+        let mut ui = Ui::new(
+            Theme::dark(Fonts {
+                ui: font,
+                light: font,
+                mono: font,
+            }),
+            Size::new(1120, 730),
+        );
+        let mut preferences = Preferences::default();
+        let state = crate::model::AppState {
+            authenticated: true,
+            account_loading: true,
+            ..Default::default()
+        };
+        preferences.open(&mut ui, &state);
+        (ui, preferences, state)
+    }
+
+    fn loaded_account() -> crate::account::AccountSettings {
+        crate::account::AccountSettings {
+            identity: crate::account::AccountIdentity {
+                id: "account-one".into(),
+                name: "Avery Brooks".into(),
+                email: "avery@example.test".into(),
+                team: Some("Studio".into()),
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn account_identity_updates_in_open_settings_without_losing_other_control_focus() {
+        let (mut ui, mut preferences, mut state) = account_ui();
+        let appearance = preferences.control.as_ref().unwrap().appearance;
+        ui.focus(appearance);
+        state.account_loading = false;
+        state.account = Some(loaded_account());
+        preferences.update_account(&mut ui, &state);
+        assert!(ui.modal_open());
+        assert_eq!(ui.text(preferences.account_view.name_label), "Avery Brooks");
+        assert_eq!(
+            ui.text(preferences.account_view.email_label),
+            "avery@example.test"
+        );
+        assert_eq!(ui.focused(), Some(appearance));
+        let add = ui.rect(preferences.account_view.add_account);
+        let pos = vibe_ui::Point::new(add.x + add.w / 2, add.y + add.h / 2);
+        ui.handle_event(
+            Event::PointerDown {
+                pos,
+                button: vibe_ui::MouseButton::Left,
+                mods: Modifiers::NONE,
+            },
+            1,
+        );
+        ui.handle_event(
+            Event::PointerUp {
+                pos,
+                button: vibe_ui::MouseButton::Left,
+            },
+            2,
+        );
+        assert!(matches!(ui.next_message(), Some(Msg::AddAccount)));
+        state.account.as_mut().unwrap().identity.name = "Avery Lake".into();
+        preferences.update_account(&mut ui, &state);
+        assert_eq!(ui.text(preferences.account_view.name_label), "Avery Lake");
+    }
+
+    #[test]
+    fn account_name_draft_survives_background_account_state_updates() {
+        let (mut ui, mut preferences, mut state) = account_ui();
+        state.account_loading = false;
+        state.account = Some(loaded_account());
+        preferences.update_account(&mut ui, &state);
+        preferences.edit_name(&mut ui, &state, true);
+        ui.set_text(preferences.account_view.name_input, "Avery New");
+        state.account_loading = true;
+        preferences.update_account(&mut ui, &state);
+        assert_eq!(preferences.edited_name(&ui), "Avery New");
+        assert_eq!(ui.focused(), Some(preferences.account_view.name_input));
+        preferences.edit_name(&mut ui, &state, false);
+        assert_eq!(ui.text(preferences.account_view.name_label), "Avery Brooks");
+    }
+
+    #[test]
+    fn switching_accounts_discards_a_name_draft_for_the_previous_identity() {
+        let (mut ui, mut preferences, mut state) = account_ui();
+        state.account_loading = false;
+        state.account = Some(loaded_account());
+        preferences.update_account(&mut ui, &state);
+        preferences.edit_name(&mut ui, &state, true);
+        ui.set_text(preferences.account_view.name_input, "Old account draft");
+        state.account_generation += 1;
+        let identity = &mut state.account.as_mut().unwrap().identity;
+        identity.id = "account-two".into();
+        identity.name = "Morgan Lee".into();
+        preferences.update_account(&mut ui, &state);
+        assert!(!preferences.editing_name);
+        assert_eq!(ui.text(preferences.account_view.name_label), "Morgan Lee");
+        assert_eq!(preferences.account_view.name_input, vibe_ui::WidgetId::NONE);
     }
 }

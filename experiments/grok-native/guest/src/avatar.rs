@@ -1,15 +1,21 @@
-//! Original native vector avatars using each bot's saved appearance.
+//! Native vector avatars using each bot's saved appearance and reference resting pose.
 
 use vibe_gfx::{Path, Rasterizer, Transform};
 use vibe_ui::{CanvasDraw, Color, Ui, WidgetId};
 
 use crate::{Conversation, model::BotAvatar, ui::Msg};
 
+// Resting roll of the macOS avatar rig (Grok Bot 1.7.0).
+const REST_ROLL_RADIANS: f32 = -0.4430506;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Shape {
+    Sphere,
+    Square,
     Blob,
     Pebble,
     Cloud,
+    Clover,
     #[default]
     Rounded,
     Capsule,
@@ -86,22 +92,28 @@ impl Avatar {
             &transform,
             background,
         );
-        rasterizer.stroke_path(
-            &mut badge.canvas,
-            &self.shape.eyes(),
-            &transform,
-            9.0 * factor,
-            eye_ink(background),
-        );
+        let [near, far] = self.shape.eyes();
+        for (eye, width) in [(&near, 9.5), (&far, 7.7)] {
+            rasterizer.stroke_path(
+                &mut badge.canvas,
+                eye,
+                &transform,
+                width * factor,
+                eye_ink(background),
+            );
+        }
     }
 }
 
 impl Shape {
     fn from_name(name: &str) -> Self {
         match name {
+            "sphere" => Self::Sphere,
+            "square" => Self::Square,
             "blob" | "egg" => Self::Blob,
             "bean" | "leaf" | "pebble" | "teardrop" => Self::Pebble,
-            "cloud" | "clover" | "flower" => Self::Cloud,
+            "cloud" => Self::Cloud,
+            "clover" | "flower" => Self::Clover,
             "capsule" | "cylinder" => Self::Capsule,
             "wedge" | "house" => Self::Triangle,
             "hex" | "crystal" => Self::Hexagon,
@@ -114,6 +126,19 @@ impl Shape {
     fn outline(self) -> Path {
         let mut path = Path::new();
         match self {
+            Self::Sphere => {
+                path.circle(50.0, 50.0, 46.0);
+            }
+            Self::Square => {
+                // The reference's square is a rounded plate in its resting pose,
+                // not a squircle. Keep the visible straight edges and lean.
+                let mut plate = Path::new();
+                plate.rounded_rect(14.0, 14.0, 72.0, 72.0, 9.4);
+                let pose = Transform::translate(-50.0, -50.0)
+                    .then(&Transform::rotate(REST_ROLL_RADIANS))
+                    .then(&Transform::translate(50.0, 50.0));
+                path.append(&plate, &pose);
+            }
             Self::Blob => {
                 path.move_to(42.0, 6.0)
                     .cubic_to(62.0, 4.0, 91.0, 18.0, 94.0, 41.0)
@@ -129,6 +154,16 @@ impl Shape {
                     .cubic_to(96.0, 70.0, 78.0, 86.0, 55.0, 88.0)
                     .cubic_to(31.0, 92.0, 11.0, 80.0, 9.0, 57.0)
                     .close();
+            }
+            Self::Clover => {
+                let mut clover = Path::new();
+                for (x, y) in [(37.0, 37.0), (63.0, 37.0), (63.0, 63.0), (37.0, 63.0)] {
+                    clover.circle(x, y, 23.0);
+                }
+                let pose = Transform::translate(-50.0, -50.0)
+                    .then(&Transform::rotate(REST_ROLL_RADIANS))
+                    .then(&Transform::translate(50.0, 50.0));
+                path.append(&clover, &pose);
             }
             Self::Cloud => {
                 path.move_to(10.0, 57.0)
@@ -203,19 +238,23 @@ impl Shape {
         path
     }
 
-    fn eyes(self) -> Path {
-        let (x, y) = match self {
-            Self::Triangle => (45.0, 50.0),
-            Self::Arch => (50.0, 56.0),
-            Self::Rounded | Self::Capsule => (54.0, 50.0),
-            _ => (51.0, 49.0),
+    fn eyes(self) -> [Path; 2] {
+        // Native projections of the two reference eye capsules. The sphere's
+        // eyes sit high and right; each body profile has its own face placement.
+        let (near_top, near_bottom, far_top, far_bottom) = match self {
+            Self::Sphere | Self::Blob => ((50.8, 29.0), (58.6, 40.4), (72.5, 18.8), (80.2, 30.1)),
+            Self::Triangle => ((43.0, 36.0), (52.0, 44.0), (57.0, 29.0), (65.0, 36.0)),
+            Self::Square => ((40.1, 36.7), (47.6, 47.8), (58.1, 28.2), (65.6, 39.2)),
+            Self::Arch => ((42.0, 34.0), (49.0, 46.0), (62.0, 29.0), (68.0, 39.0)),
+            _ => ((40.0, 33.0), (47.5, 45.0), (61.0, 27.0), (67.5, 37.0)),
         };
-        let mut path = Path::new();
-        path.move_to(x - 13.0, y - 3.0)
-            .quad_to(x - 10.0, y + 1.0, x - 8.0, y + 7.0)
-            .move_to(x + 5.0, y - 6.0)
-            .quad_to(x + 8.5, y - 2.0, x + 10.0, y + 3.0);
-        path
+        let mut near = Path::new();
+        near.move_to(near_top.0, near_top.1)
+            .line_to(near_bottom.0, near_bottom.1);
+        let mut far = Path::new();
+        far.move_to(far_top.0, far_top.1)
+            .line_to(far_bottom.0, far_bottom.1);
+        [near, far]
     }
 }
 
@@ -302,6 +341,16 @@ mod tests {
     }
 
     #[test]
+    fn canonical_sphere_square_and_clover_keep_distinct_shapes() {
+        assert_eq!(Shape::from_name("sphere"), Shape::Sphere);
+        assert_eq!(Shape::from_name("square"), Shape::Square);
+        assert_eq!(Shape::from_name("clover"), Shape::Clover);
+        assert_ne!(Shape::from_name("sphere"), Shape::from_name("squircle"));
+        assert_ne!(Shape::from_name("square"), Shape::from_name("squircle"));
+        assert_ne!(Shape::from_name("clover"), Shape::from_name("cloud"));
+    }
+
+    #[test]
     fn unknown_appearance_keeps_a_themed_shape() {
         let avatar = Avatar::from_appearance(&BotAvatar {
             shape: Some("unknown".into()),
@@ -338,8 +387,53 @@ mod tests {
         avatar.paint(&mut paint, 48, false);
         assert_eq!(surface.pixels()[0], Color::TRANSPARENT.0);
         assert_eq!(surface.pixels()[34 * 48 + 24], Color::hex(0xA06B39).0);
-        assert_eq!(surface.pixels()[24 * 48 + 19], Color::BLACK.0);
-        assert_eq!(surface.pixels()[22 * 48 + 28], Color::BLACK.0);
+        assert_eq!(surface.pixels()[16 * 48 + 26], Color::BLACK.0);
+        assert_eq!(surface.pixels()[12 * 48 + 36], Color::BLACK.0);
         assert_eq!(surface.pixels()[24 * 48 + 24], Color::hex(0xA06B39).0);
+    }
+    #[test]
+    fn canonical_avatars_keep_transparent_corners_at_navigation_sizes() {
+        let font = leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf"))
+            .expect("bundled desktop font parses");
+        let theme = Theme::dark(Fonts {
+            ui: font,
+            light: font,
+            mono: font,
+        });
+        let mut glyphs = GlyphCache::new(16 * 1024);
+        let mut icons = IconCache::new();
+        for side in [16, 24, 34, 64] {
+            for name in ["sphere", "square", "wedge", "cloud", "clover"] {
+                let avatar = Avatar::from_appearance(&BotAvatar {
+                    shape: Some(name.into()),
+                    color: Some("brown".into()),
+                });
+                let mut surface = Surface::new(side, side);
+                avatar.paint(
+                    &mut CanvasDraw {
+                        canvas: surface.canvas(),
+                        theme: &theme,
+                        glyphs: &mut glyphs,
+                        icons: &mut icons,
+                    },
+                    side,
+                    false,
+                );
+                assert_eq!(surface.pixel(0, 0), Some(0), "top left: {name} at {side}");
+                assert_eq!(
+                    surface.pixel(side - 1, side - 1),
+                    Some(0),
+                    "bottom right: {name} at {side}"
+                );
+                assert!(
+                    surface.pixels().iter().any(|pixel| pixel >> 24 == 255),
+                    "visible body: {name} at {side}"
+                );
+                assert!(
+                    surface.pixels().contains(&Color::BLACK.0),
+                    "visible eyes: {name} at {side}"
+                );
+            }
+        }
     }
 }

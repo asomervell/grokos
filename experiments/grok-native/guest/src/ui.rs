@@ -18,9 +18,11 @@ use crate::{
     roster::Roster,
 };
 
+#[path = "ui_account.rs"]
+mod account_editor;
 #[path = "ui_chat.rs"]
 mod chat;
-use chat::Chat;
+use self::{account_editor::reset_account_editor, chat::Chat};
 
 const TRANSFER_DIR: &str = "/data/Transfer";
 const BOTH_PANES_WIDTH: i32 = 1040;
@@ -41,6 +43,15 @@ pub trait Backend {
 pub(crate) enum Msg {
     Login,
     SignOut,
+    LoadAccount,
+    AddAccount,
+    SwitchAccount(String),
+    RemoveAccount(String),
+    CancelAccountLogin,
+    EditAccountName,
+    CancelAccountName,
+    SaveAccountName,
+    OpenAccountPage(crate::account::AccountPage),
     SelectConversation(usize),
     SearchChanged,
     Roster(crate::roster::RosterAction),
@@ -186,6 +197,10 @@ impl<B: Backend + 'static> Client<B> {
         ui.set_enabled(self.chat.attach, self.can_compose());
         ui.set_enabled(self.chat.pending, self.can_compose());
         ui.set_enabled(self.chat.send, self.can_send(ui));
+        let has_draft = !ui.text(self.chat.composer).trim().is_empty()
+            || !self.state.pending_attachments.is_empty();
+        ui.set_visible(self.chat.send, has_draft);
+        ui.set_visible(self.chat.voice, !has_draft);
         ui.set_enabled(self.chat.details, selected);
         self.layout_panes(ui);
     }
@@ -196,10 +211,7 @@ impl<B: Backend + 'static> Client<B> {
         let sidebar = self.show_sidebar && self.state.authenticated && (!details || room_for_both);
         self.roster.set_visible(ui, sidebar);
         self.details.set_visible(ui, details);
-        ui.set_visible(
-            self.chat.sidebar_toggle,
-            !sidebar || ui.size().w < ui.px(BOTH_PANES_WIDTH),
-        );
+        ui.set_visible(self.chat.sidebar_toggle, !sidebar);
         self.sync_drag_regions(ui);
     }
 
@@ -293,15 +305,23 @@ impl<B: Backend + 'static> Client<B> {
     }
 
     fn render(&mut self, ui: &mut Ui<Msg>, state: AppState) {
-        let switched = self.state.selected_conversation != state.selected_conversation;
+        let account_changed = self.state.account_generation != state.account_generation;
+        let switched =
+            account_changed || self.state.selected_conversation != state.selected_conversation;
         let viewport = self.feed.capture(ui, self.chat.history);
-        if !state.authenticated {
-            self.drafts.clear();
-            self.pending_download = None;
+        let reset_editor = reset_account_editor(
+            ui,
+            self.chat.composer,
+            &mut self.drafts,
+            &mut self.pending_download,
+            &self.state,
+            &state,
+        );
+        if reset_editor {
+            self.dialogs.cancel(ui);
             self.restore_composer_focus = false;
             self.show_details = false;
             self.details.clear(ui);
-            ui.load_text(self.chat.composer, String::new());
         } else if switched {
             self.switch_draft(ui, state.selected_conversation.as_deref());
         }
@@ -349,10 +369,11 @@ impl<B: Backend + 'static> Client<B> {
             None => "",
         };
         show_message(ui, self.chat.turn_status, turn_text);
-        if self.state.pending_attachments != state.pending_attachments {
+        if account_changed || self.state.pending_attachments != state.pending_attachments {
             self.chat.render_pending(ui, &state.pending_attachments);
         }
         self.roster.render(ui, &state);
+        self.preferences.update_account(ui, &state);
         if accent_changed {
             self.roster.redraw_avatars(ui);
             self.details.redraw_avatar(ui);
@@ -408,6 +429,7 @@ impl<B: Backend + 'static> Client<B> {
                             self.chat.status,
                             "Complete sign-in in your Mac browser.",
                         ),
+                        Some(Event::OpenExternalUrl(_)) => {}
                         Some(Event::ClearComposer { conversation_id }) => {
                             self.drafts.remove(&conversation_id);
                             if self.state.selected_conversation.as_ref() == Some(&conversation_id) {
@@ -559,6 +581,25 @@ impl<B: Backend + 'static> App for Client<B> {
                 self.preferences.close(ui);
                 self.dispatch(ui, Command::Login);
             }
+            Msg::LoadAccount if self.state.authenticated && !self.state.account_loading => {
+                self.dispatch(ui, Command::LoadAccount)
+            }
+            Msg::AddAccount if self.ready() => self.dispatch(ui, Command::AddAccount),
+            Msg::SwitchAccount(id) if !self.state.busy && !self.state.account_loading => {
+                self.dispatch(ui, Command::SwitchAccount { id })
+            }
+            Msg::RemoveAccount(id) if !self.state.busy && !self.state.account_loading => {
+                self.dispatch(ui, Command::RemoveAccount { id })
+            }
+            Msg::CancelAccountLogin => self.dispatch(ui, Command::CancelAccountLogin),
+            Msg::EditAccountName => self.preferences.edit_name(ui, &self.state, true),
+            Msg::CancelAccountName => self.preferences.edit_name(ui, &self.state, false),
+            Msg::SaveAccountName if self.ready() => {
+                let name = self.preferences.edited_name(ui);
+                self.preferences.edit_name(ui, &self.state, false);
+                self.dispatch(ui, Command::UpdateAccountName { name });
+            }
+            Msg::OpenAccountPage(page) => self.dispatch(ui, Command::OpenAccountPage(page)),
             Msg::SignOut if self.state.authenticated && !self.state.busy => {
                 self.preferences.close(ui);
                 self.dispatch(ui, Command::SignOut);
@@ -625,7 +666,10 @@ impl<B: Backend + 'static> App for Client<B> {
             Msg::CloseDetails => self.details_visible(ui, false),
             Msg::DetailsTab(index) => self.details.set_tab(ui, index, &self.state),
             Msg::OpenPreferences => {
-                self.preferences.open(ui, self.state.authenticated);
+                self.preferences.open(ui, &self.state);
+                if self.state.authenticated && !self.state.account_loading {
+                    self.dispatch(ui, Command::LoadAccount);
+                }
                 self.sync_drag_regions(ui);
             }
             Msg::ClosePreferences => {
@@ -651,6 +695,7 @@ impl<B: Backend + 'static> App for Client<B> {
                     .refresh(ui, result.as_ref().err().map(String::as_str));
                 self.preferences.apply_appearance(ui, self.cx.dark());
                 self.apply_bot_accent(ui);
+                self.preferences.redraw_account(ui);
                 self.sync_window_palette(ui);
                 self.roster.redraw_avatars(ui);
                 self.details.redraw_avatar(ui);
@@ -664,6 +709,7 @@ impl<B: Backend + 'static> App for Client<B> {
             Msg::ThemeChanged(dark) => {
                 self.preferences.apply_appearance(ui, dark);
                 self.apply_bot_accent(ui);
+                self.preferences.redraw_account(ui);
                 self.sync_window_palette(ui);
                 self.roster.redraw_avatars(ui);
                 self.details.redraw_avatar(ui);
@@ -710,6 +756,7 @@ impl<B: Backend + 'static> App for Client<B> {
             Msg::Resized => {
                 let following = !ui.is_visible(self.chat.jump);
                 self.layout_panes(ui);
+                self.preferences.redraw_account(ui);
                 self.roster.redraw_avatars(ui);
                 self.details.redraw_avatar(ui);
                 self.chat

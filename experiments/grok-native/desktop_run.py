@@ -74,23 +74,39 @@ def valid_login_url(value):
         return False
 
 
+def valid_browser_url(value):
+    return valid_login_url(value) or value in (
+        "https://cursor.com/dashboard?tab=billing",
+        "https://cursor.com/dashboard/spending",
+    )
+
+
+def browser_request_key(value, request_id):
+    if type(request_id) is int and 0 < request_id <= (1 << 64) - 1:
+        return (request_id, value)
+    return (None, value)
+
+
 def running(pid, disk):
     result = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
     return result.returncode == 0 and "qemu-system-aarch64" in result.stdout and str(disk) in result.stdout
 
 
 def relay(pid, disk, port):
-    opened = set()
+    opened = []
     while running(pid, disk):
         try:
             with urlopen(f"http://127.0.0.1:{port}/auth-url", timeout=2) as response:
-                value = json.loads(response.read(8192)).get("url")
-            if valid_login_url(value):
-                digest = hashlib.sha256(value.encode()).hexdigest()
-                if digest not in opened and len(opened) < 32:
+                reply = json.loads(response.read(8192))
+                value = reply.get("url")
+            if valid_browser_url(value):
+                key = browser_request_key(value, reply.get("requestId"))
+                if key not in opened:
                     command = ["open", value] if platform.system() == "Darwin" else ["xdg-open", value]
                     subprocess.run(command, check=True, timeout=10, capture_output=True)
-                    opened.add(digest)
+                    if len(opened) == 32:
+                        opened.pop(0)
+                    opened.append(key)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         time.sleep(1)

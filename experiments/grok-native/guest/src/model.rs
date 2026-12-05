@@ -58,6 +58,12 @@ pub enum TurnState {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppState {
     pub authenticated: bool,
+    pub account_generation: u64,
+    pub account: Option<crate::account::AccountSettings>,
+    pub saved_accounts: Vec<crate::account::LinkedAccount>,
+    pub account_loading: bool,
+    pub account_login_pending: bool,
+    pub account_error: String,
     pub demo: bool,
     pub busy: bool,
     pub status: String,
@@ -77,6 +83,13 @@ pub struct AppState {
 #[derive(Clone, Debug)]
 pub enum Command {
     Login,
+    AddAccount,
+    CancelAccountLogin,
+    LoadAccount,
+    SwitchAccount { id: String },
+    RemoveAccount { id: String },
+    UpdateAccountName { name: String },
+    OpenAccountPage(crate::account::AccountPage),
     SignOut,
     OrganizeSidebar(crate::roster_settings::SidebarChange),
     SelectConversation { id: String, request_id: u64 },
@@ -93,6 +106,7 @@ pub enum Command {
 pub enum Event {
     State(Box<AppState>),
     OpenLoginUrl(String),
+    OpenExternalUrl(String),
     ClearComposer { conversation_id: String },
     PreferencesSaved { success: bool },
     ReadyToClose,

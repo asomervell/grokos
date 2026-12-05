@@ -324,12 +324,180 @@ fn composer_controls_share_centerline_and_symmetric_outer_insets() {
         ui.set_visible(chat.composer_card, true);
         let card = ui.rect(chat.composer_card);
         let attach = ui.rect(chat.attach);
-        let send = ui.rect(chat.send);
+        let microphone = ui.rect(chat.microphone);
+        let voice = ui.rect(chat.voice);
         let input = ui.rect(chat.composer);
-        assert_eq!(attach.x - card.x, card.right() - send.right());
-        assert_eq!(attach.y * 2 + attach.h, send.y * 2 + send.h);
+        assert_eq!(attach.x - card.x, card.right() - voice.right());
+        assert_eq!(attach.y * 2 + attach.h, voice.y * 2 + voice.h);
         assert_eq!(input.y * 2 + input.h, attach.y * 2 + attach.h);
-        assert_eq!(input.x - attach.right(), send.x - input.right());
+        assert_eq!(input.x - attach.right(), microphone.x - input.right());
         assert_eq!(attach.y - card.y, card.bottom() - attach.bottom());
+        assert_eq!(voice.x - microphone.right(), scale.px(8));
+        assert!(!ui.is_visible(chat.send));
+        ui.set_visible(chat.voice, false);
+        ui.set_visible(chat.send, true);
+        assert_eq!(
+            ui.rect(chat.send),
+            voice,
+            "text-send replaces the voice slot without shifting the composer"
+        );
     }
+}
+
+#[test]
+fn unavailable_audio_controls_cannot_submit_a_message() {
+    let mut ui = Ui::<super::Msg>::new(theme(), Size::new(560, 360));
+    let mut chat = super::Chat::default();
+    ui.build(|b| chat = super::Chat::build(b));
+    ui.set_visible(chat.landing, false);
+    ui.set_visible(chat.composer_card, true);
+    for widget in [chat.microphone, chat.voice] {
+        let rect = ui.rect(widget);
+        let pos = Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        ui.handle_event(
+            Event::PointerDown {
+                pos,
+                button: vibe_ui::MouseButton::Left,
+                mods: Modifiers::NONE,
+            },
+            10,
+        );
+        ui.handle_event(
+            Event::PointerUp {
+                pos,
+                button: vibe_ui::MouseButton::Left,
+            },
+            11,
+        );
+        assert!(
+            ui.next_message().is_none(),
+            "unsupported audio control must remain inactive"
+        );
+    }
+}
+
+#[test]
+fn account_switch_clears_drafts_even_when_conversation_id_is_reused() {
+    use crate::model::AppState;
+    use alloc::{collections::BTreeMap, string::String};
+    let mut ui = Ui::<super::Msg>::new(theme(), Size::new(400, 300));
+    let mut composer = WidgetId::NONE;
+    ui.build(|b| {
+        b.text_area("").fill().bind(&mut composer);
+    });
+    ui.load_text(composer, String::from("private unsent text"));
+    let mut drafts =
+        BTreeMap::from([(String::from("same-id"), String::from("private saved draft"))]);
+    let mut pending_download = Some(String::from("old-account-attachment"));
+    let previous = AppState {
+        authenticated: true,
+        selected_conversation: Some("same-id".into()),
+        account_generation: 1,
+        ..Default::default()
+    };
+    let incoming = AppState {
+        authenticated: true,
+        selected_conversation: Some("same-id".into()),
+        account_generation: 2,
+        ..Default::default()
+    };
+    assert_eq!(ui.text(composer), "private unsent text");
+    assert!(super::reset_account_editor(
+        &mut ui,
+        composer,
+        &mut drafts,
+        &mut pending_download,
+        &previous,
+        &incoming
+    ));
+    assert!(ui.text(composer).is_empty());
+    assert!(drafts.is_empty());
+    assert!(pending_download.is_none());
+    ui.load_text(composer, String::from("new account text"));
+    assert!(!super::reset_account_editor(
+        &mut ui,
+        composer,
+        &mut drafts,
+        &mut pending_download,
+        &incoming,
+        &incoming
+    ));
+    assert_eq!(ui.text(composer), "new account text");
+}
+
+#[test]
+fn composer_grows_for_wrapping_and_newlines_and_shrinks_after_clear() {
+    for percent in [100, 125, 200] {
+        let scale = vibe_ui::Scale::new(percent).unwrap();
+        let mut ui = Ui::<super::Msg>::new(
+            theme().scaled(scale),
+            Size::new(scale.px(360), scale.px(440)),
+        );
+        let mut chat = super::Chat::default();
+        ui.build(|b| chat = super::Chat::build(b));
+        ui.set_visible(chat.landing, false);
+        ui.set_visible(chat.composer_card, true);
+        ui.focus(chat.composer);
+        let initial = ui.rect(chat.composer_card).h;
+        assert_eq!(initial, scale.px(44));
+        ui.set_text(chat.composer, "A short message");
+        assert_eq!(ui.rect(chat.composer_card).h, initial);
+        ui.set_text(chat.composer, "First line\nSecond line");
+        assert!(
+            ui.rect(chat.composer_card).h > initial,
+            "explicit newlines grow the composer at {percent}%"
+        );
+        let explicit_height = ui.rect(chat.composer_card).h;
+        ui.set_text(chat.composer, "Please compare this longer message with the reference and keep all of its wrapped lines visible while I am typing.");
+        assert!(
+            ui.rect(chat.composer_card).h > initial,
+            "wrapped text grows the composer at {percent}%"
+        );
+        assert!(ui.text_stats(chat.composer).rows >= 2);
+        ui.set_text(chat.composer, "One\nTwo\nThree\nFour\nFive");
+        let capped = ui.rect(chat.composer_card).h;
+        assert!(capped > explicit_height);
+        ui.set_text(
+            chat.composer,
+            "One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight",
+        );
+        assert_eq!(
+            ui.rect(chat.composer_card).h,
+            capped,
+            "growth is capped at five visual lines"
+        );
+        ui.set_text(chat.composer, "");
+        assert_eq!(ui.rect(chat.composer_card).h, initial);
+        assert_eq!(
+            ui.focused(),
+            Some(chat.composer),
+            "resizing preserves the active input"
+        );
+    }
+}
+
+#[test]
+fn composer_autogrow_tracks_typing_and_window_width_without_changing_legacy_editors() {
+    let mut ui = Ui::<super::Msg>::new(theme(), Size::new(360, 440));
+    let mut chat = super::Chat::default();
+    ui.build(|b| chat = super::Chat::build(b));
+    ui.set_visible(chat.landing, false);
+    ui.set_visible(chat.composer_card, true);
+    ui.focus(chat.composer);
+    for (index, character) in "A longer message that wraps while typing and must show all lines without an internal scrollbar cutting off the first line.".chars().enumerate() {
+        ui.handle_event(Event::Text(character), index as u64 + 1);
+    }
+    let narrow_height = ui.rect(chat.composer_card).h;
+    assert!(narrow_height > 44);
+    ui.handle_event(Event::Resize(Size::new(1200, 440)), 200);
+    assert!(ui.rect(chat.composer_card).h < narrow_height, "wider layout must remeasure wrapped lines");
+    ui.handle_event(Event::KeyDown { key: Key::Char('a'), mods: Modifiers::CTRL }, 201);
+    ui.handle_event(Event::KeyDown { key: Key::Backspace, mods: Modifiers::NONE }, 202);
+    assert_eq!(ui.rect(chat.composer_card).h, 44, "deleting the draft restores the compact composer");
+    assert_eq!(ui.text(chat.composer), "");
+    let mut legacy = Ui::<Input>::new(theme(), Size::new(360, 200));
+    let mut field = WidgetId::NONE;
+    legacy.build(|b| { b.text_area("").embedded().height(36).bind(&mut field); });
+    legacy.set_text(field, "One\nTwo\nThree\nFour\nFive\nSix");
+    assert_eq!(legacy.rect(field).h, 36, "auto-growth remains opt-in for existing editors");
 }

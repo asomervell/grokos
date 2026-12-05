@@ -1,5 +1,6 @@
 """Release boundaries, image integrity, and relocatable runtime tests."""
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -9,6 +10,70 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location("mac_package", Path(__file__).with_name("package.py"))
 package = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(package)
+
+RELAY_SPEC = importlib.util.spec_from_file_location(
+    "desktop_relay", Path(__file__).parents[2] / "experiments/grok-native/desktop_run.py")
+relay = importlib.util.module_from_spec(RELAY_SPEC)
+RELAY_SPEC.loader.exec_module(relay)
+
+
+class BrowserRelayTests(unittest.TestCase):
+    def test_verified_account_links_are_allowed(self):
+        for url in ("https://cursor.com/dashboard?tab=billing",
+                    "https://cursor.com/dashboard/spending"):
+            with self.subTest(url=url):
+                self.assertTrue(relay.valid_browser_url(url))
+                self.assertFalse(relay.valid_login_url(url))
+
+    def test_account_links_require_exact_urls(self):
+        for url in ("http://cursor.com/dashboard?tab=billing",
+                    "https://cursor.com.evil/dashboard?tab=billing",
+                    "https://user@cursor.com/dashboard?tab=billing",
+                    "https://cursor.com:443/dashboard?tab=billing",
+                    "https://cursor.com/dashboard?tab=billing&extra=1",
+                    "https://cursor.com/dashboard?tab=billing#fragment",
+                    "https://cursor.com/dashboard?tab=billing#",
+                    "https://cursor.com/dashboard?tab=%62illing",
+                    "https://cursor.com/dashboard?tab=billing&tab=billing",
+                    "https://cursor.com/dashboard/spending?",
+                    "https://cursor.com/dashboard/spending/",
+                    "https://cursor.com/dashboard/spending#",
+                    " https://cursor.com/dashboard/spending",
+                    "https://cursor.com/dashboard/spending\n",
+                    "https://cursor.com/dashboard/spending\x7f",
+                    "https://CURSOR.COM/dashboard/spending", None, 42):
+            with self.subTest(url=url):
+                self.assertFalse(relay.valid_browser_url(url))
+
+    def test_login_validation_remains_in_force(self):
+        url = ("https://cursor.com/loginDeepControl?challenge=" + "a" * 43
+               + "&uuid=00000000-0000-0000-0000-000000000000&mode=login&redirectTarget=sand")
+        self.assertTrue(relay.valid_browser_url(url))
+        self.assertTrue(relay.valid_login_url(url))
+        self.assertFalse(relay.valid_browser_url(url + "&mode=login"))
+        self.assertFalse(relay.valid_browser_url(url + "&extra=1"))
+
+    def test_new_request_reopens_same_account_page_without_reopening_each_poll(self):
+        url = "https://cursor.com/dashboard?tab=billing"
+        self.assertEqual(relay.browser_request_key(url, 1), relay.browser_request_key(url, 1))
+        self.assertNotEqual(relay.browser_request_key(url, 1), relay.browser_request_key(url, 2))
+        self.assertNotEqual(relay.browser_request_key(url, 1),
+                            relay.browser_request_key("https://cursor.com/dashboard/spending", 1))
+        legacy = relay.browser_request_key(url, None)
+        for request_id in (0, -1, True, 1.5, "2", (1 << 64)):
+            self.assertEqual(relay.browser_request_key(url, request_id), legacy)
+
+    def test_browser_relay_opens_one_time_per_explicit_request(self):
+        url = "https://cursor.com/dashboard?tab=billing"
+        responses = [io.BytesIO(json.dumps({"url": url, "requestId": request_id}).encode())
+                     for request_id in (1, 1, 2)]
+        with patch.object(relay, "running", side_effect=[True, True, True, False]), \
+                patch.object(relay, "urlopen", side_effect=responses), \
+                patch.object(relay.time, "sleep"), \
+                patch.object(relay.subprocess, "run") as opened:
+            relay.relay(1, Path("unused"), 61041)
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual([call.args[0][1] for call in opened.call_args_list], [url, url])
 
 
 class PackageTests(unittest.TestCase):

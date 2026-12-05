@@ -20,16 +20,29 @@ use vibe_rt::{
 
 use crate::transport::{self, Response};
 
+#[path = "auth/accounts.rs"]
+mod accounts;
+use accounts::{account_record, remove_saved_account};
+
 pub type Result<T> = core::result::Result<T, String>;
 const BACKEND: &str = "https://api2.cursor.sh";
 const AUTH_CLIENT_ID: &str = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
 const SESSION_RECORD: &str = "grok-native-session";
+const ACCOUNTS_RECORD: &str = "grok-native-accounts";
+const MAX_ACCOUNTS: usize = 16;
 static SECRETS: Once<Option<SecretKeeper>> = Once::new();
 
 /// Native guest client; credentials stay in guest memory and protected storage.
 pub struct Client {
     session: Mutex<Option<Session>>,
     keeper: &'static SecretKeeper,
+    persistence: Persistence,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Persistence {
+    Active,
+    SavedOnly,
 }
 
 /// Fresh PKCE and DPoP sign-in; only `url()` is relayed to the host browser.
@@ -51,6 +64,8 @@ struct Session {
     machine_id: String,
     #[serde(default)]
     xai_issuer: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
 }
 
 impl Drop for Session {
@@ -76,6 +91,7 @@ impl Client {
         Ok(Some(Self {
             session: Mutex::new(Some(session)),
             keeper,
+            persistence: Persistence::Active,
         }))
     }
 
@@ -83,9 +99,16 @@ impl Client {
     /// holding this client can never refresh or reuse it after this returns.
     pub fn sign_out(&self) -> Result<Option<String>> {
         let mut session = self.session.lock();
+        session.as_ref().ok_or("Sign in to continue")?;
         let generation = mark_signed_out(self.keeper)?;
         session.take();
         Ok(remove_signed_out(self.keeper, generation.as_deref()).err())
+    }
+
+    /// Retire an old live client after another login has committed its own credentials.
+    /// Saved accounts and the new active record remain untouched.
+    pub(crate) fn retire_session(&self) {
+        self.session.lock().take();
     }
 
     /// Register a fresh PKCE verifier and P-256 proof key using the kernel CSPRNG.
@@ -243,8 +266,9 @@ impl Client {
             team_id: session.team_id,
             machine_id: session.machine_id.clone(),
             xai_issuer: None,
+            account_id: session.account_id.clone(),
         };
-        persist(self.keeper, &replacement)?;
+        persist_with(self.keeper, &replacement, self.persistence)?;
         *session = replacement;
         Ok(())
     }
@@ -258,6 +282,12 @@ impl PendingLogin {
 
     /// One polling attempt; the UI owns scheduling and cancellation.
     pub fn poll(&self) -> Result<Option<Client>> {
+        self.poll_replacing(None)
+    }
+
+    /// Commit a completed browser sign-in while preventing the old client from
+    /// refreshing over the new active credentials. Network polling stays unlocked.
+    pub(crate) fn poll_replacing(&self, previous: Option<&Client>) -> Result<Option<Client>> {
         let key = decode_key(&self.private_key)?;
         let url = format!("{BACKEND}/auth/poll");
         for attempt in 0..2 {
@@ -313,16 +343,32 @@ impl PendingLogin {
                 } else {
                     None
                 },
+                account_id: None,
             };
             validate_session(&session)?;
-            persist(self.keeper, &session)?;
+            let mut previous_guard = previous.map(|client| client.session.lock());
+            commit_replacement(previous_guard.as_deref_mut(), || {
+                persist(self.keeper, &session)
+            })?;
             return Ok(Some(Client {
                 session: Mutex::new(Some(session)),
                 keeper: self.keeper,
+                persistence: Persistence::Active,
             }));
         }
         Err("Sign-in proof was rejected after correcting the server clock".into())
     }
+}
+
+fn commit_replacement(
+    previous: Option<&mut Option<Session>>,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    commit()?;
+    if let Some(previous) = previous {
+        previous.take();
+    }
+    Ok(())
 }
 
 fn keeper() -> Result<&'static SecretKeeper> {
@@ -339,6 +385,8 @@ struct SessionManifest {
     team_id: Option<u64>,
     machine_id: String,
     xai_issuer: Option<String>,
+    #[serde(default)]
+    account_id: Option<String>,
 }
 
 trait CredentialRecords {
@@ -382,13 +430,17 @@ fn record_name(generation: &str, suffix: &str) -> Result<String> {
 }
 
 fn load_session(records: &impl CredentialRecords) -> Result<Option<Session>> {
-    let Some(bytes) = records.read_record(SESSION_RECORD)? else {
+    load_session_at(records, SESSION_RECORD)
+}
+
+fn load_session_at(records: &impl CredentialRecords, record: &str) -> Result<Option<Session>> {
+    let Some(bytes) = records.read_record(record)? else {
         return Ok(None);
     };
     let value: Value = serde_json::from_slice(bytes.as_slice())
         .map_err(|_| String::from("Saved Grok sign-in is invalid"))?;
     if value.get("version").and_then(Value::as_u64) == Some(3) {
-        finish_pending_sign_out(records)?;
+        finish_pending_sign_out_at(records, record)?;
         return Ok(None);
     }
     if value.get("version").and_then(Value::as_u64) != Some(2) {
@@ -413,6 +465,7 @@ fn load_session(records: &impl CredentialRecords) -> Result<Option<Session>> {
         team_id: manifest.team_id,
         machine_id: manifest.machine_id,
         xai_issuer: manifest.xai_issuer,
+        account_id: manifest.account_id,
     };
     validate_session(&session)?;
     Ok(Some(session))
@@ -421,7 +474,11 @@ fn load_session(records: &impl CredentialRecords) -> Result<Option<Session>> {
 // Version 3 is a tombstone, committed before deleting any token records. It
 // keeps an interrupted cleanup signed out and retains only the cleanup names.
 fn mark_signed_out(records: &impl CredentialRecords) -> Result<Option<String>> {
-    let previous = records.read_record(SESSION_RECORD)?;
+    mark_signed_out_at(records, SESSION_RECORD)
+}
+
+fn mark_signed_out_at(records: &impl CredentialRecords, record: &str) -> Result<Option<String>> {
+    let previous = records.read_record(record)?;
     let generation = previous
         .as_ref()
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes.as_slice()).ok())
@@ -434,11 +491,21 @@ fn mark_signed_out(records: &impl CredentialRecords) -> Result<Option<String>> {
     if let Some(generation) = generation.as_deref() {
         record_name(generation, "a")?;
     }
-    let tombstone = serde_json::to_vec(&json!({"version":3,"generation":generation}))
-        .map_err(|_| String::from("Cannot clear protected Grok sign-in"))?;
-    if let Err(error) = records.write_record(SESSION_RECORD, &tombstone) {
+    let account_id = previous
+        .as_ref()
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes.as_slice()).ok())
+        .and_then(|value| {
+            value
+                .get("account_id")
+                .and_then(Value::as_str)
+                .map(String::from)
+        });
+    let tombstone =
+        serde_json::to_vec(&json!({"version":3,"generation":generation,"account_id":account_id}))
+            .map_err(|_| String::from("Cannot clear protected Grok sign-in"))?;
+    if let Err(error) = records.write_record(record, &tombstone) {
         let committed = records
-            .read_record(SESSION_RECORD)?
+            .read_record(record)?
             .is_some_and(|bytes| bytes.as_slice() == tombstone);
         if !committed {
             return Err(error);
@@ -448,31 +515,109 @@ fn mark_signed_out(records: &impl CredentialRecords) -> Result<Option<String>> {
 }
 
 fn finish_pending_sign_out(records: &impl CredentialRecords) -> Result<()> {
-    let Some(bytes) = records.read_record(SESSION_RECORD)? else {
+    finish_pending_sign_out_at(records, SESSION_RECORD)
+}
+
+fn finish_pending_sign_out_at(records: &impl CredentialRecords, record: &str) -> Result<()> {
+    let Some(bytes) = records.read_record(record)? else {
         return Ok(());
     };
     let value: Value = serde_json::from_slice(bytes.as_slice())
         .map_err(|_| String::from("Saved Grok sign-in is invalid"))?;
     if value.get("version").and_then(Value::as_u64) == Some(3) {
-        remove_signed_out(records, value.get("generation").and_then(Value::as_str))?;
+        if record == SESSION_RECORD
+            && let Some(id) = value.get("account_id").and_then(Value::as_str)
+        {
+            remove_saved_account(records, id)?;
+        }
+        remove_signed_out_at(
+            records,
+            record,
+            value.get("generation").and_then(Value::as_str),
+        )?;
     }
     Ok(())
 }
 
 fn remove_signed_out(records: &impl CredentialRecords, generation: Option<&str>) -> Result<()> {
+    finish_pending_sign_out(records)?;
+    remove_signed_out_at(records, SESSION_RECORD, generation)
+}
+
+fn remove_signed_out_at(
+    records: &impl CredentialRecords,
+    record: &str,
+    generation: Option<&str>,
+) -> Result<()> {
     if let Some(generation) = generation {
         for suffix in ["a", "r", "k"] {
             records.remove_record(&record_name(generation, suffix)?)?;
         }
     }
-    records.remove_record(SESSION_RECORD)
+    records.remove_record(record)
+}
+
+fn generation() -> Result<String> {
+    let mut random = [0_u8; 12];
+    fill_random(&mut random)?;
+    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn persist(keeper: &SecretKeeper, session: &Session) -> Result<()> {
-    let mut random = [0_u8; 12];
-    fill_random(&mut random)?;
-    let generation: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    persist_generation(keeper, session, &generation)
+    persist_with(keeper, session, Persistence::Active)
+}
+
+fn persist_with(keeper: &SecretKeeper, session: &Session, persistence: Persistence) -> Result<()> {
+    let active_generation = generation()?;
+    let saved_generation = session
+        .account_id
+        .as_ref()
+        .map(|_| generation())
+        .transpose()?;
+    persist_target_generation(
+        keeper,
+        session,
+        persistence,
+        &active_generation,
+        saved_generation.as_deref(),
+    )
+}
+
+fn persist_target_generation(
+    records: &impl CredentialRecords,
+    session: &Session,
+    persistence: Persistence,
+    active_generation: &str,
+    saved_generation: Option<&str>,
+) -> Result<()> {
+    if persistence == Persistence::SavedOnly {
+        let id = session
+            .account_id
+            .as_deref()
+            .ok_or("Saved account identity is missing")?;
+        let generation = saved_generation.ok_or("Saved account generation is missing")?;
+        return persist_generation_at(records, session, generation, &account_record(id)?);
+    }
+    persist_account_generation(records, session, active_generation, saved_generation)
+}
+
+fn persist_account_generation(
+    records: &impl CredentialRecords,
+    session: &Session,
+    active_generation: &str,
+    saved_generation: Option<&str>,
+) -> Result<()> {
+    if let Some(id) = &session.account_id {
+        // Publish the saved snapshot first. A failed account switch must not replace
+        // the active record while the previous live client is still retained.
+        let saved_generation =
+            saved_generation.ok_or("A saved account needs a credential generation")?;
+        if saved_generation == active_generation {
+            return Err("Account credential generations must be independent".into());
+        }
+        persist_generation_at(records, session, saved_generation, &account_record(id)?)?;
+    }
+    persist_generation(records, session, active_generation)
 }
 
 fn persist_generation(
@@ -480,8 +625,17 @@ fn persist_generation(
     session: &Session,
     generation: &str,
 ) -> Result<()> {
+    persist_generation_at(records, session, generation, SESSION_RECORD)
+}
+
+fn persist_generation_at(
+    records: &impl CredentialRecords,
+    session: &Session,
+    generation: &str,
+    record: &str,
+) -> Result<()> {
     let previous = records
-        .read_record(SESSION_RECORD)?
+        .read_record(record)?
         .and_then(|bytes| serde_json::from_slice::<SessionManifest>(bytes.as_slice()).ok());
     if previous
         .as_ref()
@@ -505,6 +659,7 @@ fn persist_generation(
         team_id: session.team_id,
         machine_id: session.machine_id.clone(),
         xai_issuer: session.xai_issuer.clone(),
+        account_id: session.account_id.clone(),
     };
     let bytes = serde_json::to_vec(&manifest)
         .map_err(|_| String::from("Cannot encode sign-in metadata"))?;
@@ -520,10 +675,10 @@ fn persist_generation(
             return Err(error);
         }
     }
-    if let Err(error) = records.write_record(SESSION_RECORD, &bytes) {
+    if let Err(error) = records.write_record(record, &bytes) {
         // A failed commit may have become durable. Reconcile before treating it as failed.
         if !records
-            .read_record(SESSION_RECORD)?
+            .read_record(record)?
             .is_some_and(|actual| actual.as_slice() == bytes)
         {
             return Err(error);
@@ -812,16 +967,27 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct MemoryRecords {
-        records: core::cell::RefCell<alloc::collections::BTreeMap<String, Vec<u8>>>,
-        writes: core::cell::Cell<usize>,
-        fail_on: core::cell::Cell<Option<usize>>,
-        fail_after_commit: core::cell::Cell<bool>,
-        fail_remove: core::cell::Cell<bool>,
+    pub(super) struct MemoryRecords {
+        pub(super) records: core::cell::RefCell<alloc::collections::BTreeMap<String, Vec<u8>>>,
+        pub(super) writes: core::cell::Cell<usize>,
+        pub(super) fail_on: core::cell::Cell<Option<usize>>,
+        pub(super) fail_after_commit: core::cell::Cell<bool>,
+        pub(super) fail_remove: core::cell::Cell<bool>,
     }
 
     impl CredentialRecords for MemoryRecords {
         fn read_record(&self, name: &str) -> Result<Option<secret::SecretBuf>> {
+            if !vibe_rt::abi::fs::valid_secret_name(name.as_bytes()) {
+                return Err("invalid protected record name".into());
+            }
+            if self
+                .records
+                .borrow()
+                .get(name)
+                .is_some_and(|bytes| bytes.len() > vibe_rt::abi::limits::SECRET_MAX)
+            {
+                return Err("invalid protected record payload".into());
+            }
             Ok(self.records.borrow().get(name).map(|bytes| {
                 let mut result = secret::SecretBuf::zeroed(bytes.len());
                 result.as_mut_slice().copy_from_slice(bytes);
@@ -829,6 +995,12 @@ mod tests {
             }))
         }
         fn write_record(&self, name: &str, bytes: &[u8]) -> Result<()> {
+            if !vibe_rt::abi::fs::valid_secret_name(name.as_bytes())
+                || bytes.is_empty()
+                || bytes.len() > vibe_rt::abi::limits::SECRET_MAX
+            {
+                return Err("invalid protected record name or payload".into());
+            }
             let count = self.writes.get() + 1;
             self.writes.set(count);
             let fail = self.fail_on.get() == Some(count);
@@ -844,6 +1016,9 @@ mod tests {
             }
         }
         fn remove_record(&self, name: &str) -> Result<()> {
+            if !vibe_rt::abi::fs::valid_secret_name(name.as_bytes()) {
+                return Err("invalid protected record name".into());
+            }
             if self.fail_remove.get() {
                 return Err("simulated removal failure".into());
             }
@@ -852,7 +1027,7 @@ mod tests {
         }
     }
 
-    fn fixture_session(marker: &str) -> Session {
+    pub(super) fn fixture_session(marker: &str) -> Session {
         Session {
             access_token: format!("access-{marker}"),
             refresh_token: format!("refresh-{marker}"),
@@ -860,6 +1035,7 @@ mod tests {
             team_id: Some(3),
             machine_id: "fixture-machine".into(),
             xai_issuer: None,
+            account_id: None,
         }
     }
 

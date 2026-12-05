@@ -1,6 +1,6 @@
 # GrokOS
 
-GrokOS is a complete Rust operating system with its own kernel, native desktop, and Grok application in one 6.27MB download. 
+GrokOS is a complete Rust operating system with its own kernel, native desktop, and Grok application in one 6.31MB download.
 
 Inspired by the 70KB program required to land on the moon. Although this includes a VM and a GUI. No javascript was harmed (or used) in the making of this stack.
 
@@ -10,7 +10,7 @@ Stone and Paper themes, live conversations, and account switching.
 
 ## Install
 
-Download macOS DMG from [Releases](https://github.com/asomervell/grokos/releases), open it, drag GrokOS into Applications. Open GrokOS and sign in through your browser. Requires an Apple Silicon Mac. Includes VM runtime.
+Download macOS DMG from [Releases](https://github.com/asomervell/grokos/releases), open it, drag GrokOS into Applications. Open GrokOS and sign in through your browser. The current packaged release requires macOS 13+ on Apple Silicon and includes the VM runtime. The ARM64 guest targets QEMU’s virtual hardware; physical ARM PCs and Raspberry Pi are not yet validated.
 
 ## Inside
 

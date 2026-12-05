@@ -100,3 +100,34 @@ fn polling_failures_back_off_and_recovery_resets_only_its_own_error() {
         .failure(now, "transcript offline".into());
     assert_eq!(schedule.transcript.next - now, Duration::from_secs(4));
 }
+
+#[test]
+fn recovered_reply_clears_only_matching_send_feedback() {
+    let mut state = AppState {
+        status: "Transient send read error".into(),
+        ..AppState::default()
+    };
+    let mut feedback = Some(state.status.clone());
+    clear_send_feedback(&mut state, &mut feedback);
+    assert!(state.status.is_empty());
+    assert!(feedback.is_none());
+    state.status = "File could not be saved".into();
+    feedback = Some("Transient send read error".into());
+    clear_send_feedback(&mut state, &mut feedback);
+    assert_eq!(state.status, "File could not be saved");
+}
+
+#[test]
+fn healthy_transcript_does_not_show_unrelated_roster_refresh_error() {
+    let mut sync = SyncSchedule::default();
+    sync.roster
+        .failure(Instant::default(), "Roster refresh failed".into());
+    assert_eq!(sync.visible_error(false), "Roster refresh failed");
+    assert_eq!(sync.visible_error(true), "");
+    sync.transcript
+        .failure(Instant::default(), "Transcript read failed".into());
+    assert_eq!(sync.visible_error(true), "Transcript read failed");
+    sync.transcript
+        .success(Instant::default(), TRANSCRIPT_INTERVAL);
+    assert_eq!(sync.visible_error(true), "");
+}

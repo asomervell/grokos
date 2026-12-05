@@ -12,12 +12,12 @@ use crate::build::Builder;
 use crate::core::{Core, Stats};
 use crate::event::{Event, Key, Modifiers, Request};
 use crate::icons::IconCache;
-use crate::node::{flag, WidgetId, NIL};
+use crate::node::{NIL, WidgetId, flag};
 use crate::paint::TextRole;
 use crate::popup::MenuItem;
 use crate::theme::{Palette, Theme};
 use crate::widgets::list::Column;
-use crate::widgets::{assign, Action, ButtonStyle, CanvasEvent, Kind, ListModel};
+use crate::widgets::{Action, ButtonStyle, CanvasEvent, Kind, ListModel, assign};
 
 fn same_theme_metrics(previous: &Theme, next: &Theme) -> bool {
     // Keep this exhaustive so adding a theme field requires classifying its effect.
@@ -108,7 +108,8 @@ impl CanvasDraw<'_> {
     }
 
     /// Draws `text` in a theme text role with its baseline at `baseline`; returns the width.
-    pub fn text(&mut self, role: TextRole, baseline: Point, text: &str, color: vibe_gfx::Color) -> f32 {
+    pub fn text(&mut self, role: TextRole, baseline: Point, text: &str, color: vibe_gfx::Color,
+    ) -> f32 {
         let st: TextStyle<'static> = role.style(self.theme, color);
         vibe_gfx::draw_text(&mut self.canvas, self.glyphs, &st, baseline, text)
     }
@@ -173,7 +174,8 @@ impl<M: Clone + 'static> Ui<M> {
     /// Replaces all children of `container` with new ones (e.g. the page of a tab bar).
     /// Handles to the removed widgets become invalid.
     pub fn rebuild(&mut self, container: WidgetId, f: impl FnOnce(&mut Builder<'_, M>)) {
-        let Some(i) = self.core.index(container) else { return };
+        let Some(i) = self.core.index(container) else { return ;
+        };
         self.core.clear_children(i);
         let core = &self.core;
         self.handlers.retain(|(id, _, _)| core.index(*id).is_some());
@@ -200,7 +202,8 @@ impl<M: Clone + 'static> Ui<M> {
             }
         }
         let window_msg = match ev {
-            Event::FocusGained | Event::FocusLost => self.focus_handler.map(|f| f(ev == Event::FocusGained)),
+            Event::FocusGained | Event::FocusLost => {
+                self.focus_handler.map(|f| f(ev == Event::FocusGained))}
             Event::Resize(s) if s != self.core.size => self.resize_handler.map(|f| f(s)),
             _ => None,
         };
@@ -370,8 +373,10 @@ impl<M: Clone + 'static> Ui<M> {
         for (i, node) in self.core.nodes.iter_mut().enumerate().filter(|(_, node)| node.alive) {
             if let Kind::Canvas(canvas) = &mut node.kind {
                 canvas.surface.canvas().clear(canvas.background);
-                let id = WidgetId { index: i as u32, generation: node.generation };
-                self.core.out.actions.push((id, Action::Canvas(CanvasEvent::Resized(canvas.surface.size()))));
+                let id = WidgetId { index: i as u32, generation: node.generation ,
+                };
+                self.core.out.actions.push((id, Action::Canvas(CanvasEvent::Resized(canvas.surface.size())),
+                ));
             }
         }
         self.core.full = true;
@@ -484,7 +489,8 @@ impl<M: Clone + 'static> Ui<M> {
     ///
     /// Typed text arrives separately as [`Event::Text`] (the host sends none while Ctrl is
     /// held), so a hook that sees a plain character does not stop it from being typed.
-    pub fn on_key(&mut self, f: impl FnMut(Key, Modifiers, Option<WidgetId>) -> Option<M> + 'static) {
+    pub fn on_key(&mut self, f: impl FnMut(Key, Modifiers, Option<WidgetId>) -> Option<M> + 'static,
+    ) {
         self.key_hook = Some(Box::new(f));
         self.core.want_keys = true;
     }
@@ -600,7 +606,11 @@ impl<M: Clone + 'static> Ui<M> {
             Kind::TextArea(a) => {
                 a.buf.wipe();
                 a.invalidate();
-                self.core.rearrange(i);
+                if a.auto_grow.is_some() {
+                    self.core.relayout(i);
+                } else {
+                    self.core.rearrange(i);
+            }
             }
             _ => {}
         }
@@ -637,7 +647,11 @@ impl<M: Clone + 'static> Ui<M> {
                 } else {
                     a.buf.set_text(text);
                     a.invalidate();
-                    self.core.rearrange(i);
+                    if a.auto_grow.is_some() {
+                        self.core.relayout(i);
+                    } else {
+                        self.core.rearrange(i);
+                    }
                     return;
                 }
             }
@@ -690,7 +704,8 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn set_button_style(&mut self, id: WidgetId, style: ButtonStyle) {
         let Some(i) = self.core.index(id) else { return };
         let theme = self.core.theme;
-        let Kind::Button(button) = &mut self.core.nodes[i].kind else { return };
+        let Kind::Button(button) = &mut self.core.nodes[i].kind else { return ;
+        };
         if button.style == style {
             return;
         }
@@ -777,7 +792,8 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn set_selection(&mut self, id: WidgetId, rows: &[usize]) {
         let Some(i) = self.core.index(id) else { return };
         let t = self.core.theme;
-        let Kind::List(l) = &mut self.core.nodes[i].kind else { return };
+        let Kind::List(l) = &mut self.core.nodes[i].kind else { return ;
+        };
         if !l.multi {
             self.set_selected(id, rows.first().copied());
             return;
@@ -965,7 +981,8 @@ impl<M: Clone + 'static> Ui<M> {
         self.core.layout();
         let t = self.core.theme;
         let clip = self.core.nodes[i].clip;
-        let Kind::List(l) = &mut self.core.nodes[i].kind else { return };
+        let Kind::List(l) = &mut self.core.nodes[i].kind else { return ;
+        };
         if !l.same_len() {
             self.core.rearrange(i);
             return;
@@ -1006,21 +1023,25 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Like [`Ui::draw_canvas`] but clipped to `area` (canvas-local), and only that area is
     /// repainted on screen — e.g. one changed terminal line.
-    pub fn draw_canvas_in(&mut self, id: WidgetId, area: Rect, f: impl FnOnce(&mut CanvasDraw<'_>)) {
+    pub fn draw_canvas_in(&mut self, id: WidgetId, area: Rect, f: impl FnOnce(&mut CanvasDraw<'_>),
+    ) {
         self.draw_canvas_rect(id, Some(area), f);
     }
 
     /// Like [`Ui::draw_canvas`] (no clip), but only the region `f` returns (canvas-local) is
     /// repainted on screen — for painters that track their own damage, such as
     /// `vibe_term::Terminal::paint`.
-    pub fn draw_canvas_damage(&mut self, id: WidgetId, f: impl FnOnce(&mut CanvasDraw<'_>) -> Region) {
+    pub fn draw_canvas_damage(&mut self, id: WidgetId, f: impl FnOnce(&mut CanvasDraw<'_>) -> Region,
+    ) {
         self.core.layout();
         let Some(i) = self.core.index(id) else { return };
         let Core { nodes, theme, glyphs, icons, .. } = &mut self.core;
         let n = &mut nodes[i];
         let origin = n.rect.origin();
-        let Kind::Canvas(cw) = &mut n.kind else { return };
-        let mut d = CanvasDraw { canvas: cw.surface.canvas(), theme, glyphs, icons };
+        let Kind::Canvas(cw) = &mut n.kind else { return ;
+        };
+        let mut d = CanvasDraw { canvas: cw.surface.canvas(), theme, glyphs, icons ,
+        };
         let damage = f(&mut d);
         let (rect, clip) = (self.core.nodes[i].rect, self.core.nodes[i].clip);
         for r in damage.iter() {
@@ -1029,18 +1050,21 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    fn draw_canvas_rect(&mut self, id: WidgetId, area: Option<Rect>, f: impl FnOnce(&mut CanvasDraw<'_>)) {
+    fn draw_canvas_rect(&mut self, id: WidgetId, area: Option<Rect>, f: impl FnOnce(&mut CanvasDraw<'_>),
+    ) {
         self.core.layout();
         let Some(i) = self.core.index(id) else { return };
         let Core { nodes, theme, glyphs, icons, .. } = &mut self.core;
         let n = &mut nodes[i];
         let origin = n.rect.origin();
-        let Kind::Canvas(cw) = &mut n.kind else { return };
+        let Kind::Canvas(cw) = &mut n.kind else { return ;
+        };
         let mut canvas = cw.surface.canvas();
         if let Some(a) = area {
             canvas.set_clip(a);
         }
-        let mut d = CanvasDraw { canvas, theme, glyphs, icons };
+        let mut d = CanvasDraw { canvas, theme, glyphs, icons ,
+        };
         f(&mut d);
         match area {
             Some(a) => {

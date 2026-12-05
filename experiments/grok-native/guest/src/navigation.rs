@@ -25,6 +25,7 @@ pub(crate) struct Navigation {
     views: VecDeque<Snapshot>,
     pending: Option<(String, u64)>,
     request: u64,
+    account_generation: u64,
 }
 
 impl Navigation {
@@ -96,6 +97,12 @@ impl Navigation {
 
     /// Old in-flight reads may warm the cache but cannot take over a newer screen.
     pub(crate) fn accept(&mut self, mut incoming: AppState) -> Option<AppState> {
+        if self.account_generation != incoming.account_generation {
+            self.account_generation = incoming.account_generation;
+            self.pending = None;
+            self.views.clear();
+            self.request = 0;
+        }
         if !incoming.authenticated {
             self.pending = None;
             self.views.clear();
@@ -142,6 +149,20 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn switching_accounts_cannot_restore_same_id_from_previous_account() {
+        let mut navigation = Navigation::default();
+        let old = state("a", "old account private content");
+        navigation.accept(old.clone()).unwrap();
+        let mut fresh = state("a", "");
+        fresh.account_generation = 1;
+        fresh.messages.clear();
+        fresh.transcript_loaded = false;
+        let visible = navigation.accept(fresh).unwrap();
+        assert!(visible.messages.is_empty());
+        assert!(!visible.transcript_loaded);
     }
 
     #[test]

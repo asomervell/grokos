@@ -16,8 +16,9 @@ use crate::widgets::list::Column;
 use crate::widgets::textarea::TextArea;
 use crate::widgets::textfield::TextField;
 use crate::widgets::{
-    Axis, Button, ButtonStyle, CanvasEvent, CanvasWidget, Check, Dropdown, IconView, Kind, Label, ListModel, ListView,
-    Panel, PanelStyle, Progress, Radio, ScrollBar, ScrollView, Segmented, Slider, TextAlign, Tone,
+    Axis, Button, ButtonStyle, CanvasEvent, CanvasWidget, Check, Dropdown, IconView, Kind, Label,
+    ListModel, ListView, Panel, PanelStyle, Progress, Radio, ScrollBar, ScrollView, Segmented,
+    Slider, TextAlign, Tone,
 };
 
 /// Marker types naming what a [`WidgetRef`] points to (they select which configuration
@@ -87,7 +88,11 @@ impl<'a, M: Clone + 'static> Builder<'a, M> {
     fn add<K>(&mut self, kind: Kind) -> WidgetRef<'_, M, K> {
         let i = self.ui.core.alloc(kind);
         self.ui.core.append(self.parent, i);
-        WidgetRef { ui: self.ui, node: i, _k: PhantomData }
+        WidgetRef {
+            ui: self.ui,
+            node: i,
+            _k: PhantomData,
+        }
     }
 
     /// The theme (to size things consistently with it).
@@ -125,7 +130,10 @@ impl<'a, M: Clone + 'static> Builder<'a, M> {
     /// A column that scrolls vertically when its content is taller than itself. Give it a
     /// size (usually `.fill()`).
     pub fn scroll(&mut self) -> WidgetRef<'_, M, marker::Container> {
-        self.add(Kind::Scroll(ScrollView { panel: Panel::new(Axis::Column), bar: ScrollBar::default() }))
+        self.add(Kind::Scroll(ScrollView {
+            panel: Panel::new(Axis::Column),
+            bar: ScrollBar::default(),
+        }))
     }
 
     // --- display ------------------------------------------------------------------------------
@@ -159,12 +167,18 @@ impl<'a, M: Clone + 'static> Builder<'a, M> {
 
     /// A vector icon, `size` logical units square (rasterized at the scaled size).
     pub fn icon(&mut self, icon: Icon, size: i32) -> WidgetRef<'_, M, marker::Plain> {
-        self.add(Kind::Icon(IconView { icon, size, tone: Tone::Normal }))
+        self.add(Kind::Icon(IconView {
+            icon,
+            size,
+            tone: Tone::Normal,
+        }))
     }
 
     /// A progress bar, `value` in `0.0..=1.0`.
     pub fn progress(&mut self, value: f32) -> WidgetRef<'_, M, marker::Plain> {
-        self.add(Kind::Progress(Progress { value: value.clamp(0.0, 1.0) }))
+        self.add(Kind::Progress(Progress {
+            value: value.clamp(0.0, 1.0),
+        }))
     }
 
     /// A hairline separator (horizontal in a column, vertical in a row).
@@ -182,13 +196,25 @@ impl<'a, M: Clone + 'static> Builder<'a, M> {
 
     /// A push button with text.
     pub fn button(&mut self, text: &str) -> WidgetRef<'_, M, marker::Button> {
-        self.add(Kind::Button(Button { text: String::from(text), icon: None, style: ButtonStyle::Secondary, is_default: false, is_cancel: false }))
+        self.add(Kind::Button(Button {
+            text: String::from(text),
+            icon: None,
+            style: ButtonStyle::Secondary,
+            is_default: false,
+            is_cancel: false,
+        }))
     }
 
     /// A square, borderless button showing only an icon (toolbars). Give it a
     /// `.tooltip(...)` so its meaning is discoverable.
     pub fn icon_button(&mut self, icon: Icon) -> WidgetRef<'_, M, marker::Button> {
-        self.add(Kind::Button(Button { text: String::new(), icon: Some(icon), style: ButtonStyle::Flat, is_default: false, is_cancel: false }))
+        self.add(Kind::Button(Button {
+            text: String::new(),
+            icon: Some(icon),
+            style: ButtonStyle::Flat,
+            is_default: false,
+            is_cancel: false,
+        }))
     }
 
     /// A checkbox with a label.
@@ -202,32 +228,74 @@ impl<'a, M: Clone + 'static> Builder<'a, M> {
     }
 
     /// A group of radio buttons (vertical; `.horizontal()` to lay them out in a row).
-    pub fn radio(&mut self, items: &[&str], selected: Option<usize>) -> WidgetRef<'_, M, marker::Radio> {
+    pub fn radio(
+        &mut self,
+        items: &[&str],
+        selected: Option<usize>,
+    ) -> WidgetRef<'_, M, marker::Radio> {
         self.add(Kind::Radio(Radio::new(strings(items), selected)))
     }
 
     /// A horizontal slider over `min..=max`.
     pub fn slider(&mut self, min: f32, max: f32, value: f32) -> WidgetRef<'_, M, marker::Slider> {
-        let mut s = Slider { value, min, max, step: 0.0 };
+        let mut s = Slider {
+            value,
+            min,
+            max,
+            step: 0.0,
+        };
         s.value = s.clamp_value(value);
         self.add(Kind::Slider(s))
     }
 
     /// A segmented control (pill selector).
-    pub fn segmented(&mut self, items: &[&str], selected: usize) -> WidgetRef<'_, M, marker::Choice> {
-        self.add(Kind::Segmented(Segmented::new(strings(items), selected, false)))
+    pub fn segmented(
+        &mut self,
+        items: &[&str],
+        selected: usize,
+    ) -> WidgetRef<'_, M, marker::Choice> {
+        self.add(Kind::Segmented(Segmented::new(
+            strings(items),
+            selected,
+            false,
+        )))
     }
 
     /// A tab bar (underlined); swap the page content with [`Ui::rebuild`] or
     /// [`Ui::set_visible`] on selection.
     pub fn tabs(&mut self, items: &[&str], selected: usize) -> WidgetRef<'_, M, marker::Choice> {
-        self.add(Kind::Segmented(Segmented::new(strings(items), selected, true)))
+        self.add(Kind::Segmented(Segmented::new(
+            strings(items),
+            selected,
+            true,
+        )))
+    }
+
+    /// Tabs with a rounded selected pill on a transparent track.
+    /// Selection and keyboard behavior match [`Self::tabs`].
+    pub fn pill_tabs(
+        &mut self,
+        items: &[&str],
+        selected: usize,
+    ) -> WidgetRef<'_, M, marker::Choice> {
+        self.add(Kind::Segmented(Segmented::pill_tabs(
+            strings(items),
+            selected,
+        )))
     }
 
     /// A dropdown (select box) whose list opens as an in-window popup.
-    pub fn dropdown(&mut self, items: &[&str], selected: usize) -> WidgetRef<'_, M, marker::Choice> {
+    pub fn dropdown(
+        &mut self,
+        items: &[&str],
+        selected: usize,
+    ) -> WidgetRef<'_, M, marker::Choice> {
         let n = items.len();
-        self.add(Kind::Dropdown(Dropdown { items: strings(items), selected: selected.min(n.saturating_sub(1)), open: false }))
+        self.add(Kind::Dropdown(Dropdown {
+            items: strings(items),
+            selected: selected.min(n.saturating_sub(1)),
+            open: false,
+        }))
     }
 
     /// A single-line text field.
@@ -277,7 +345,9 @@ impl<'a, M: Clone + 'static, K> WidgetRef<'a, M, K> {
 
     fn on(self, t: Trigger, h: Handler<M>) -> Self {
         let id = self.id();
-        self.ui.handlers.retain(|(i, tt, _)| !(*i == id && *tt == t));
+        self.ui
+            .handlers
+            .retain(|(i, tt, _)| !(*i == id && *tt == t));
         self.ui.handlers.push((id, t, h));
         self
     }
@@ -702,6 +772,15 @@ impl<'a, M: Clone + 'static> WidgetRef<'a, M, marker::TextArea> {
         let a = self.area();
         a.opts.plain = true;
         a.invalidate();
+        self
+    }
+
+    /// Grows to fit wrapped text up to `maximum_rows`, retaining `minimum_height`
+    /// logical pixels for an empty or single-line editor. Further rows scroll.
+    pub fn auto_grow(mut self, minimum_height: i32, maximum_rows: u16) -> Self {
+        let area = self.area();
+        area.auto_grow = Some((minimum_height.max(1), maximum_rows.clamp(1, 32)));
+        area.invalidate();
         self
     }
 

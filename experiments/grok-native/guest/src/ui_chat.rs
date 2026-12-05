@@ -1,6 +1,6 @@
 //! Native chat widgets and composer layout.
 
-use vibe_ui::{Align, Builder, Color, Icon, Insets, PanelStyle, Ui, WidgetId};
+use vibe_ui::{Align, Builder, ButtonStyle, Color, Icon, Insets, PanelStyle, Ui, WidgetId};
 
 use super::Msg;
 use crate::Attachment;
@@ -26,6 +26,8 @@ pub(super) struct Chat {
     pub(super) pending: WidgetId,
     pub(super) attach: WidgetId,
     pub(super) send: WidgetId,
+    pub(super) microphone: WidgetId,
+    pub(super) voice: WidgetId,
     pub(super) jump: WidgetId,
     pub(super) details: WidgetId,
 }
@@ -149,16 +151,17 @@ impl Chat {
                     .visible(false)
                     .bind(&mut self.turn_status);
                 b.column()
-                    .padding(6)
+                    .padding(8)
                     .spacing(5)
                     .style(PanelStyle::Composer)
                     .visible(false)
                     .bind(&mut self.composer_card)
                     .children(|b| {
                         b.column().visible(false).bind(&mut self.pending);
-                        b.row().align_items(Align::Center).spacing(2).children(|b| {
+                        b.row().align_items(Align::Center).spacing(4).children(|b| {
                             b.icon_button(Icon::Plus)
-                                .size(32, 32)
+                                .style(ButtonStyle::Secondary)
+                                .size(28, 28)
                                 .tooltip("Attach file")
                                 .on_click(Msg::Attach)
                                 .bind(&mut self.attach);
@@ -166,16 +169,31 @@ impl Chat {
                                 .placeholder("Message")
                                 .embedded()
                                 .fill()
-                                .height(36)
+                                .auto_grow(28, 5)
                                 .on_change(Msg::DraftChanged)
                                 .on_submit(Msg::Send)
                                 .bind(&mut self.composer);
-                            b.icon_button(Icon::ArrowUp)
-                                .size(32, 32)
-                                .primary()
-                                .tooltip("Send message")
-                                .on_click(Msg::Send)
-                                .bind(&mut self.send);
+                            b.row().spacing(8).children(|b| {
+                                b.icon_button(Icon::Microphone)
+                                    .style(ButtonStyle::Secondary)
+                                    .size(28, 28)
+                                    .enabled(false)
+                                    .tooltip("Dictation is not available in the native app yet")
+                                    .bind(&mut self.microphone);
+                                b.icon_button(Icon::VoiceWave)
+                                    .size(28, 28)
+                                    .primary()
+                                    .enabled(false)
+                                    .tooltip("Voice chat is not available in the native app yet")
+                                    .bind(&mut self.voice);
+                                b.icon_button(Icon::ArrowUp)
+                                    .size(28, 28)
+                                    .primary()
+                                    .visible(false)
+                                    .tooltip("Send message")
+                                    .on_click(Msg::Send)
+                                    .bind(&mut self.send);
+                            });
                         });
                     });
             });
@@ -202,5 +220,44 @@ impl Chat {
                     }
                 });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vibe_ui::{Fonts, Scale, Size, Theme, leak_font};
+
+    #[test]
+    fn composer_uses_compact_reference_geometry_at_every_scale() {
+        let font = leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf"))
+            .expect("bundled font parses");
+        let fonts = Fonts {
+            ui: font,
+            light: font,
+            mono: font,
+        };
+        for percent in [100, 125, 200] {
+            let scale = Scale::new(percent).expect("supported scale");
+            let mut ui = Ui::<Msg>::new(
+                Theme::dark(fonts).scaled(scale),
+                Size::new(scale.px(560), scale.px(360)),
+            );
+            let mut chat = Chat::default();
+            ui.build(|b| chat = Chat::build(b));
+            ui.set_visible(chat.landing, false);
+            ui.set_visible(chat.composer_card, true);
+            let card = ui.rect(chat.composer_card);
+            let attach = ui.rect(chat.attach);
+            assert_eq!(
+                card.h,
+                scale.px(44),
+                "reference composer height at {percent}%"
+            );
+            assert_eq!(attach.w, scale.px(28));
+            assert_eq!(attach.h, scale.px(28));
+            assert_eq!(attach.x - card.x, scale.px(8));
+            assert_eq!(attach.y - card.y, scale.px(8));
+        }
     }
 }

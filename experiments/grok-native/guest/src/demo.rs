@@ -3,6 +3,7 @@
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
 use crate::{
+    account::{AccountIdentity, AccountSettings, AccountUsage, LinkedAccount},
     activity::{BotActivity, BotRoutine},
     model::{AppState, BotAvatar, Command, Conversation, Message, TurnState},
     roster_settings::{self, SidebarSection, SidebarSettings},
@@ -39,7 +40,7 @@ impl DemoAccount {
             (
                 "chief",
                 "Chief",
-                "blob",
+                "sphere",
                 "black",
                 "Your week is clear. Two decisions need a look.",
             ),
@@ -53,7 +54,7 @@ impl DemoAccount {
             (
                 "rando",
                 "Rando",
-                "rounded",
+                "square",
                 "violet",
                 "A tiny idea for a better afternoon.",
             ),
@@ -137,6 +138,8 @@ impl DemoAccount {
         let mut state = AppState {
             authenticated: true,
             demo: true,
+            account: Some(account_settings()),
+            saved_accounts: account_settings().linked_accounts,
             conversations,
             sidebar: Some(SidebarSettings {
                 pinned_agent_ids: vec!["demo-chief".into(), "demo-sam".into(), "demo-rando".into()],
@@ -166,18 +169,113 @@ impl DemoAccount {
         let mut effect = Effect {
             clear_composer: None,
         };
-        if !state.authenticated && !matches!(command, Command::Login | Command::SignOut) {
+        if !state.authenticated
+            && !matches!(
+                command,
+                Command::Login
+                    | Command::AddAccount
+                    | Command::SignOut
+                    | Command::SwitchAccount { .. }
+                    | Command::RemoveAccount { .. }
+                    | Command::CancelAccountLogin
+            )
+        {
             return Err("Sign in to the demo account".into());
         }
         match command {
             Command::Login => {
                 (*self, *state) = Self::new();
             }
+            Command::LoadAccount => {
+                state.account_error.clear();
+                state.account_loading = false;
+            }
+            Command::CancelAccountLogin | Command::OpenAccountPage(_) => {}
+            Command::AddAccount => {
+                let index = state.saved_accounts.len() + 1;
+                state.saved_accounts.push(LinkedAccount {
+                    id: format!("demo-account-{index}"),
+                    name: format!("Studio Member {index}"),
+                    email: format!("member{index}@example.invalid"),
+                    current: false,
+                    team: Some("Studio".into()),
+                });
+                if let Some(account) = &mut state.account {
+                    account.linked_accounts = state.saved_accounts.clone();
+                }
+            }
+            Command::SwitchAccount { id: account_id } => {
+                let selected = state
+                    .saved_accounts
+                    .iter()
+                    .find(|account| account.id == account_id)
+                    .cloned()
+                    .ok_or("Choose a saved account.")?;
+                if !state.authenticated {
+                    let saved = state.saved_accounts.clone();
+                    let generation = state.account_generation;
+                    (*self, *state) = Self::new();
+                    state.saved_accounts = saved;
+                    state.account_generation = generation;
+                }
+                for account in &mut state.saved_accounts {
+                    account.current = account.id == account_id;
+                }
+                state.account = Some(AccountSettings {
+                    identity: AccountIdentity {
+                        id: selected.id,
+                        name: selected.name,
+                        email: selected.email,
+                        team: selected.team,
+                    },
+                    linked_accounts: state.saved_accounts.clone(),
+                    ..account_settings()
+                });
+                state.authenticated = true;
+                state.account_generation = state.account_generation.saturating_add(1);
+            }
+            Command::RemoveAccount { id } => {
+                if state
+                    .saved_accounts
+                    .iter()
+                    .any(|account| account.id == id && account.current)
+                {
+                    return Err("Sign out to remove the current account.".into());
+                }
+                state.saved_accounts.retain(|account| account.id != id);
+                if let Some(account) = &mut state.account {
+                    account.linked_accounts = state.saved_accounts.clone();
+                }
+            }
+            Command::UpdateAccountName { name } => {
+                if name.trim().is_empty() || name.len() > 256 || name.chars().any(char::is_control)
+                {
+                    return Err("Enter a valid account name.".into());
+                }
+                if let Some(account) = &mut state.account {
+                    account.identity.name = name.trim().into();
+                    for linked in &mut state.saved_accounts {
+                        if linked.current {
+                            linked.name = name.trim().into();
+                        }
+                    }
+                    account.linked_accounts = state.saved_accounts.clone();
+                }
+            }
             Command::SignOut => {
+                let saved_accounts = state
+                    .saved_accounts
+                    .iter()
+                    .filter(|account| !account.current)
+                    .cloned()
+                    .collect();
+                let generation = state.account_generation.saturating_add(1);
                 let (fresh, _) = Self::new();
                 *self = fresh;
                 *state = AppState {
                     demo: true,
+                    saved_accounts,
+                    account_generation: generation,
                     ..Default::default()
                 };
             }
@@ -394,9 +492,67 @@ fn response(text: &str) -> String {
     }
 }
 
+fn account_settings() -> AccountSettings {
+    let primary = LinkedAccount {
+        id: "demo-account-avery".into(),
+        name: "Avery Rowan".into(),
+        email: "avery@example.invalid".into(),
+        current: true,
+        team: Some("Studio".into()),
+    };
+    let secondary = LinkedAccount {
+        id: "demo-account-morgan".into(),
+        name: "Morgan Vale".into(),
+        email: "morgan@example.invalid".into(),
+        current: false,
+        team: Some("Studio".into()),
+    };
+    AccountSettings {
+        identity: AccountIdentity {
+            id: primary.id.clone(),
+            name: primary.name.clone(),
+            email: primary.email.clone(),
+            team: primary.team.clone(),
+        },
+        linked_accounts: vec![primary, secondary],
+        team_members: vec![AccountIdentity {
+            id: "demo-team-member".into(),
+            name: "Robin Ellis".into(),
+            email: "robin@example.invalid".into(),
+            team: Some("Studio".into()),
+        }],
+        usage: Some(AccountUsage {
+            percent_hundredths: Some(2400),
+            plan: Some("Demo".into()),
+            next_reset: Some("2026-12-12T00:00:00Z".into()),
+            has_available_usage: Some(true),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_demo_account_survives_sign_out_and_can_restore_full_roster() {
+        let (mut demo, mut state) = DemoAccount::new();
+        let other = state
+            .saved_accounts
+            .iter()
+            .find(|account| !account.current)
+            .unwrap()
+            .id
+            .clone();
+        demo.handle(&mut state, Command::SignOut).unwrap();
+        assert!(!state.authenticated);
+        assert_eq!(state.saved_accounts.len(), 1);
+        demo.handle(&mut state, Command::SwitchAccount { id: other.clone() })
+            .unwrap();
+        assert!(state.authenticated);
+        assert_eq!(state.account.as_ref().unwrap().identity.id, other);
+        assert!(!state.conversations.is_empty());
+    }
 
     #[test]
     fn demo_requires_an_exact_explicit_process_argument() {

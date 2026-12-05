@@ -14,6 +14,7 @@ impl Mailbox {
         self.last_failure = None;
         self.updates.transcript = false;
         self.updates.reset_transcript = false;
+        self.updates.clear_live_replies = false;
         self.updates.inline_replies.clear();
         self.updates.turn = None;
     }

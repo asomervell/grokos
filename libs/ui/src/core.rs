@@ -11,7 +11,7 @@ use vibe_gfx::{GlyphCache, Point, Rect, Region, ShadowCache, Size};
 
 use crate::event::{CursorShape, Event, Key, Modifiers, MouseButton, Request};
 use crate::icons::IconCache;
-use crate::node::{flag, Node, WidgetId, NIL};
+use crate::node::{NIL, Node, WidgetId, flag};
 use crate::popup::{Popup, Tooltip};
 use crate::theme::Theme;
 use crate::widgets::{Action, Axis, Kind, Out, Panel, PanelStyle, WCx, WEvent};
@@ -148,7 +148,8 @@ impl Core {
 
     pub fn id(&self, i: u32) -> WidgetId {
         match self.nodes.get(i as usize) {
-            Some(n) => WidgetId { index: i, generation: n.generation },
+            Some(n) => WidgetId { index: i, generation: n.generation ,
+            },
             None => WidgetId::NONE,
         }
     }
@@ -429,12 +430,21 @@ impl Core {
             if !node.alive || !node.has(flag::REVEAL_ON_HOVER) {
                 continue;
             }
-            let pointed_at = self.pointer.is_some_and(|point| {
+            // Context actions belong to the same input layer as ordinary hit testing.
+            // A pointer over a modal or popup must not reveal controls underneath it.
+            let active_layer = (self.modal == NIL || self.is_ancestor(self.modal, i as u32))
+                && self
+                    .popup
+                    .as_ref()
+                    .is_none_or(|popup| popup.owner == i as u32);
+            let available = active_layer && self.shown(i) && self.enabled(i);
+            let pointed_at = available
+                && self.pointer.is_some_and(|point| {
                 self.nodes.get(node.parent as usize).is_some_and(|parent| {
                     parent.rect.contains(point) && parent.clip.contains(point)
                 })
             });
-            let revealed = pointed_at || node.has(flag::FOCUSED);
+            let revealed = available && (pointed_at || node.has(flag::FOCUSED));
             if node.has(flag::REVEALED) != revealed {
                 self.nodes[i].set(flag::REVEALED, revealed);
                 self.repaint(i);
@@ -533,8 +543,18 @@ impl Core {
         let id = self.id(i as u32);
         self.out.reset();
         let n = &mut self.nodes[i];
-        let mut cx = WCx { t: &self.theme, now: self.now, id, rect: n.rect, out: &mut self.out };
+        let mut cx = WCx { t: &self.theme, now: self.now, id, rect: n.rect, out: &mut self.out ,
+        };
         let handled = n.kind.event(&e, &mut cx);
+        let grow_changed = matches!(&n.kind, Kind::TextArea(area) if area.auto_grow.is_some())
+            && self
+                .out
+                .actions
+                .iter()
+                .any(|(_, action)| matches!(action, crate::widgets::Action::Changed));
+        if grow_changed {
+            self.relayout(i);
+        }
         self.apply_out(i);
         handled
     }
@@ -671,13 +691,17 @@ impl Core {
                 self.nodes[c].set(flag::HOVER, inside);
                 self.repaint(c);
             }
-            self.dispatch(c, WEvent::Move { pos: p, captured: true });
+            self.dispatch(c, WEvent::Move { pos: p, captured: true ,
+                },
+            );
             return;
         }
         let t = self.hit(p);
         self.set_hover(t);
         if t != NIL {
-            self.dispatch(t as usize, WEvent::Move { pos: p, captured: false });
+            self.dispatch(t as usize, WEvent::Move { pos: p, captured: false ,
+                },
+            );
         }
     }
 
@@ -715,7 +739,9 @@ impl Core {
             self.capture_button = Some(button);
             self.nodes[t as usize].set(flag::PRESSED, true);
             self.repaint(t as usize);
-            self.dispatch(t as usize, WEvent::Down { pos, button, mods, clicks });
+            self.dispatch(t as usize, WEvent::Down { pos, button, mods, clicks ,
+                },
+            );
             self.update_cursor();
         }
     }
@@ -755,7 +781,9 @@ impl Core {
             let t = self.hit(pos);
             self.set_hover(t);
             if t != NIL {
-                self.dispatch(t as usize, WEvent::Move { pos, captured: false });
+                self.dispatch(t as usize, WEvent::Move { pos, captured: false ,
+                    },
+                );
             }
         }
     }
@@ -886,7 +914,8 @@ impl Core {
     // -----------------------------------------------------------------------------------------
     // Popups
 
-    pub fn open_popup(&mut self, owner: u32, entries: Vec<crate::popup::MenuEntry>, checked: Option<usize>, anchor: Rect) {
+    pub fn open_popup(&mut self, owner: u32, entries: Vec<crate::popup::MenuEntry>, checked: Option<usize>, anchor: Rect,
+    ) {
         self.close_popup(false);
         self.hide_tooltip();
         let p = Popup::new(&self.theme, owner, entries, checked, anchor, self.size);

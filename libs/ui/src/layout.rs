@@ -10,7 +10,7 @@
 use vibe_gfx::{Rect, Size};
 
 use crate::core::Core;
-use crate::node::{flag, Align, Justify};
+use crate::node::{Align, Justify, flag};
 use crate::widgets::{Axis, Kind, Panel};
 
 /// Scratch entries per child during distribution: node, main size, cross size, frozen.
@@ -43,6 +43,7 @@ impl Core {
         let avail = match &self.nodes[i].kind {
             Kind::Panel(_) | Kind::Scroll(_) => avail,
             Kind::Label(l) if l.wrap => avail,
+            Kind::TextArea(a) if a.auto_grow.is_some() => avail,
             _ => -1,
         };
         if let Some(s) = self.nodes[i].cache.get(avail) {
@@ -127,7 +128,8 @@ impl Core {
                     self.distribute(base, inner - gaps, true);
                 }
                 for k in 0..n {
-                    let (c, cw) = (self.scratch[base + k * STRIDE] as usize, self.scratch[base + k * STRIDE + 1]);
+                    let (c, cw) = (self.scratch[base + k * STRIDE] as usize, self.scratch[base + k * STRIDE + 1],
+                    );
                     h = h.max(self.measure(c, cw).h);
                     w += cw;
                 }
@@ -256,7 +258,8 @@ impl Core {
                         sv.bar.scale = self.theme.scale;
                         let before = (sv.bar.content, sv.bar.viewport, sv.bar.offset);
                         sv.bar.set_sizes(content, rect.h);
-                        (sv.bar.offset, before != (sv.bar.content, sv.bar.viewport, sv.bar.offset))
+                        (sv.bar.offset, before != (sv.bar.content, sv.bar.viewport, sv.bar.offset),
+                        )
                     }
                     _ => (0, false),
                 };
@@ -314,10 +317,12 @@ impl Core {
                 }
                 self.distribute(base, inner.h - gaps, false);
                 let used: i32 = (0..n).map(|k| self.scratch[base + k * STRIDE + 1]).sum::<i32>() + gaps;
-                let (mut y, extra) = justify(p.justify, inner.y, inner.h - used, n, self.has_flex(base, n));
+                let (mut y, extra) = justify(p.justify, inner.y, inner.h - used, n, self.has_flex(base, n),
+                );
                 for k in 0..n {
                     let o = base + k * STRIDE;
-                    let (c, ch, cw) = (self.scratch[o] as usize, self.scratch[o + 1], self.scratch[o + 2]);
+                    let (c, ch, cw) = (self.scratch[o] as usize, self.scratch[o + 1], self.scratch[o + 2],
+                    );
                     let x = align_pos(self.child_align(c, p), inner.x, inner.w, cw);
                     self.arrange(c, Rect::new(x, y, cw, ch), clip);
                     y += ch + p.spacing + extra;
@@ -334,7 +339,8 @@ impl Core {
                 }
                 self.distribute(base, inner.w - gaps, true);
                 let used: i32 = (0..n).map(|k| self.scratch[base + k * STRIDE + 1]).sum::<i32>() + gaps;
-                let (mut x, extra) = justify(p.justify, inner.x, inner.w - used, n, self.has_flex(base, n));
+                let (mut x, extra) = justify(p.justify, inner.x, inner.w - used, n, self.has_flex(base, n),
+                );
                 for k in 0..n {
                     let o = base + k * STRIDE;
                     let (c, cw) = (self.scratch[o] as usize, self.scratch[o + 1]);
@@ -362,7 +368,8 @@ impl Core {
                     } else {
                         let s = self.measure(c, inner.w);
                         let (w, h) = (s.w.min(inner.w), s.h.min(inner.h));
-                        Rect::new(align_pos(al, inner.x, inner.w, w), align_pos(al, inner.y, inner.h, h), w, h)
+                        Rect::new(align_pos(al, inner.x, inner.w, w), align_pos(al, inner.y, inner.h, h), w, h,
+                        )
                     };
                     self.arrange(c, r, clip);
                 }

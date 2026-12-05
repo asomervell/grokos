@@ -24,7 +24,12 @@ const MAX_HEADER: usize = 8192;
 #[derive(Default)]
 pub struct PublicState {
     pub login_url: String,
+    pub browser_request_id: u64,
     pub authenticated: bool,
+    pub account_loaded: bool,
+    pub account_loading: bool,
+    pub saved_accounts: usize,
+    pub team_members: usize,
     pub conversations: usize,
     pub conversation_previews: usize,
     pub bot_avatars: usize,
@@ -74,6 +79,13 @@ pub struct PublicState {
 impl PublicState {
     pub(crate) fn observe(&mut self, state: &AppState) {
         self.authenticated = state.authenticated;
+        self.account_loaded = state.account.is_some();
+        self.account_loading = state.account_loading;
+        self.saved_accounts = state.saved_accounts.len();
+        self.team_members = state
+            .account
+            .as_ref()
+            .map_or(0, |account| account.team_members.len());
         self.conversations = state.conversations.len();
         self.box_bots = state
             .conversations
@@ -167,7 +179,11 @@ fn handle(stream: &mut TcpStream, shared: &Arc<Mutex<PublicState>>) -> Result<()
             response(stream, 200, "application/json", body.as_bytes())
         }
         ("GET", "/auth-url") => {
-            let body = json!({"url":shared.lock().login_url}).to_string();
+            let body = {
+                let state = shared.lock();
+                json!({"url":state.login_url,"requestId":state.browser_request_id})
+            }
+            .to_string();
             response(stream, 200, "application/json", body.as_bytes())
         }
         ("GET", "/files") => {
@@ -184,6 +200,8 @@ fn public_status(shared: &Arc<Mutex<PublicState>>) -> Value {
     let state = shared.lock();
     let mut value = json!({"authenticated":state.authenticated,"busy":state.busy,
         "conversations":state.conversations,"messages":state.messages,
+        "account_loaded":state.account_loaded,"account_loading":state.account_loading,
+        "saved_accounts":state.saved_accounts,"team_members":state.team_members,
         "transcript_loaded":state.transcript_loaded,
         "conversation_previews":state.conversation_previews,"bot_avatars":state.bot_avatars,
         "preview_failures":state.preview_failures,

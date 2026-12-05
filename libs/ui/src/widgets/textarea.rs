@@ -13,11 +13,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use vibe_gfx::{draw_text, draw_text_at, measure, Color, Font, Point, Rect, Size, TextStyle};
+use vibe_gfx::{Color, Font, Point, Rect, Size, TextStyle, draw_text, draw_text_at, measure};
 
 use super::scroll::BAR_W;
 use super::textfield::blink_on;
-use super::{hover_mix, Action, ScrollBar, State, WCx, WEvent};
+use super::{Action, ScrollBar, State, WCx, WEvent, hover_mix};
 use crate::edit::EditBuffer;
 use crate::event::{Key, Modifiers, MouseButton, Request};
 use crate::indent;
@@ -25,7 +25,7 @@ use crate::math::{ceil, floor, iround};
 use crate::node::WidgetId;
 use crate::paint::{Painter, TextRole};
 use crate::rows::{Row, RowIndex};
-use crate::textlayout::{index_at, paragraph_breaks_cached, visible_span, KernCache};
+use crate::textlayout::{KernCache, index_at, paragraph_breaks_cached, visible_span};
 use crate::theme::Theme;
 use crate::ui::Ui;
 
@@ -192,7 +192,8 @@ impl HBar {
     }
     fn track(&self, r: Rect, left: i32) -> Rect {
         let (w, m) = (self.scale.px(BAR_W), self.scale.px(3));
-        Rect::new(left + m, r.bottom() - w, (r.right() - w - left - 2 * m).max(0), w)
+        Rect::new(left + m, r.bottom() - w, (r.right() - w - left - 2 * m).max(0), w,
+        )
     }
     fn thumb(&self, r: Rect, left: i32) -> Option<Rect> {
         if self.content <= self.viewport || self.viewport <= 0 {
@@ -204,7 +205,8 @@ impl HBar {
         Some(Rect::new(tx, tr.y, tw, tr.h))
     }
     fn paint(&self, p: &mut Painter<'_, '_>, r: Rect, left: i32) {
-        let Some(th) = self.thumb(r, left) else { return };
+        let Some(th) = self.thumb(r, left) else { return ;
+        };
         let h = self.scale.px(if self.hot || self.grab.is_some() { 8 } else { 6 });
         let tr = Rect::new(th.x, th.bottom() - h - self.scale.px(3), th.w, h);
         let mut col = p.t.colors.scrollbar;
@@ -214,7 +216,8 @@ impl HBar {
         p.c.fill_rounded_rect(tr, h as f32 * 0.5, col);
     }
     fn drag(&mut self, r: Rect, left: i32, x: i32) -> bool {
-        let (Some(g), Some(th)) = (self.grab, self.thumb(r, left)) else { return false };
+        let (Some(g), Some(th)) = (self.grab, self.thumb(r, left)) else { return false ;
+        };
         let tr = self.track(r, left);
         let range = (tr.w - th.w).max(1);
         let tx = (x - g - tr.x).clamp(0, range);
@@ -229,6 +232,8 @@ pub(crate) struct TextArea {
     pub blink_start: u64,
     pub bar: ScrollBar,
     pub opts: TextAreaOptions,
+    /// Optional minimum logical height and maximum visible wrapped rows.
+    pub auto_grow: Option<(i32, u16)>,
     pub submit_on_enter: bool,
     pub submit_requires_ctrl: bool,
     pub autoscroll: Option<Point>,
@@ -284,6 +289,7 @@ impl TextArea {
             blink_start: 0,
             bar: ScrollBar::default(),
             opts: TextAreaOptions::default(),
+            auto_grow: None,
             submit_on_enter: false,
             submit_requires_ctrl: false,
             autoscroll: None,
@@ -328,9 +334,40 @@ impl TextArea {
         if self.opts.embedded { (4, 12) } else if self.opts.plain { (8, 4) } else { (PAD_X, PAD_Y) }
     }
 
-    pub fn measure(&self, t: &Theme) -> Size {
+    pub fn measure(&self, t: &Theme, available_width: i32) -> Size {
         let (px, py) = self.padding();
-        Size::new(t.px(320 + 2 * px - 2 * PAD_X), 6 * self.line_height(t) + 2 * t.px(py))
+        let width = t.px(320 + 2 * px - 2 * PAD_X);
+        let Some((minimum_height, maximum_rows)) = self.auto_grow else {
+            return Size::new(width, 6 * self.line_height(t) + 2 * t.px(py));
+        };
+        let line_height = self.line_height(t);
+        let minimum_height = t.px(minimum_height).max(line_height);
+        let line_count = self.buf.text().split('\n').count();
+        let gutter = self.metrics(t, line_count).gutter;
+        let wrap_width = (available_width - gutter - 2 * t.px(px) - t.px(SCROLL_ROOM)).max(1);
+        let style = self.style(t, Color::BLACK);
+        let maximum_rows = usize::from(maximum_rows);
+        let mut rows = 0_usize;
+        for paragraph in self.buf.text().split('\n') {
+            if self.opts.wrap {
+                paragraph_breaks_cached(
+                    &style,
+                    None,
+                    paragraph,
+                    wrap_width as f32,
+                    &mut |_, _, _| {
+                        rows = rows.saturating_add(1).min(maximum_rows);
+                    },
+                );
+            } else {
+                rows += 1;
+            }
+            if rows >= maximum_rows {
+                break;
+            }
+        }
+        let rows = rows.clamp(1, maximum_rows);
+        Size::new(width, minimum_height + (rows as i32 - 1) * line_height)
     }
 
     fn metrics(&self, t: &Theme, lines: usize) -> Metrics {
@@ -345,7 +382,9 @@ impl TextArea {
         let (pad_x, pad_y) = self.padding();
         // A compact composer centers its row; taller editors retain a bounded top
         // inset. Use the same inset for painting, hit testing, and scroll reveal.
-        let pad_y = if self.opts.embedded {
+        let pad_y = if let Some((minimum_height, _)) = self.auto_grow {
+            ((t.px(minimum_height).max(lh) - lh) / 2).min(t.px(pad_y))
+        } else if self.opts.embedded {
             ((self.rect.h - lh).max(0) / 2).min(t.px(pad_y))
         } else {
             t.px(pad_y)
@@ -401,7 +440,8 @@ impl TextArea {
     /// Rows of the paragraphs in `text[from..to]` (`from` a paragraph start, `to` a
     /// paragraph end), numbered from `line0`, appended to `out`. Returns the content width
     /// of the longest one without wrap (else 0).
-    fn build_rows(&mut self, t: &Theme, from: usize, to: usize, line0: u32, out: &mut Vec<Row>) -> i32 {
+    fn build_rows(&mut self, t: &Theme, from: usize, to: usize, line0: u32, out: &mut Vec<Row>,
+    ) -> i32 {
         let st = self.style(t, Color::BLACK);
         let (wrap, w, mono) = (self.opts.wrap, self.wrap_w as f32, self.m.mono);
         let text = self.buf.text();
@@ -414,10 +454,12 @@ impl TextArea {
             let pe = memchr_nl(b, p, to).unwrap_or(to);
             if wrap {
                 paragraph_breaks_cached(&st, Some(&mut *kern), &text[p..pe], w, &mut |s, e, n| {
-                    out.push(Row { start: (p + s) as u32, end: (p + e) as u32, next: (p + n) as u32, line });
+                    out.push(Row { start: (p + s) as u32, end: (p + e) as u32, next: (p + n) as u32, line ,
+                    });
                 });
             } else {
-                out.push(Row { start: p as u32, end: pe as u32, next: pe as u32, line });
+                out.push(Row { start: p as u32, end: pe as u32, next: pe as u32, line ,
+                });
                 widest = widest.max(line_w(mono, &st, &text[p..pe]));
             }
             if pe < b.len()
@@ -457,12 +499,14 @@ impl TextArea {
 
     fn update_bars(&mut self) {
         let hroom = if self.opts.wrap { 0 } else { self.m.bar_w };
-        self.bar.set_sizes(self.rows.len() as i32 * self.m.lh + 2 * self.m.pad_y + hroom, self.rect.h);
+        self.bar.set_sizes(self.rows.len() as i32 * self.m.lh + 2 * self.m.pad_y + hroom, self.rect.h,
+        );
         if self.opts.wrap {
             self.hbar.set_sizes(0, 0);
         } else {
             let slack = self.bar.scale.px(16);
-            self.hbar.set_sizes(self.content_w + 2 * self.m.pad_x + slack, self.rect.w - self.m.gutter - self.m.room);
+            self.hbar.set_sizes(self.content_w + 2 * self.m.pad_x + slack, self.rect.w - self.m.gutter - self.m.room,
+            );
         }
     }
 
@@ -499,7 +543,8 @@ impl TextArea {
     /// Brings the rows up to date with the buffer's last change (re-wrapping only the
     /// paragraphs it touched) and records the rows to repaint.
     fn sync(&mut self, t: &Theme) {
-        let Some((s, oe, ne)) = self.buf.take_change() else { return };
+        let Some((s, oe, ne)) = self.buf.take_change() else { return ;
+        };
         self.adjust_highlights(s, oe, ne);
         if !self.valid || self.rows.is_empty() || self.rect.is_empty() {
             self.valid = false;
@@ -616,7 +661,8 @@ impl TextArea {
             let x = iround(self.x_in_row(t, k as usize, caret));
             let margin = (4.0 * self.m.digit.max(4.0)) as i32;
             let lo = (x - margin).max(0);
-            self.hbar.reveal(lo, x + self.m.pad_x + 2 * margin.min(self.hbar.viewport / 3));
+            self.hbar.reveal(lo, x + self.m.pad_x + 2 * margin.min(self.hbar.viewport / 3),
+            );
         }
     }
 
@@ -630,13 +676,15 @@ impl TextArea {
         let caret = self.buf.caret();
         let k = self.row_of(caret);
         let x = self.text_x() - self.hbar.offset + iround(self.x_in_row(t, k, caret));
-        Some(Rect::new(x, self.row_y(k), self.m.caret_w, self.m.lh).intersect(&self.text_clip(self.rect)))
+        Some(Rect::new(x, self.row_y(k), self.m.caret_w, self.m.lh).intersect(&self.text_clip(self.rect)),
+        )
     }
 
     fn text_clip(&self, r: Rect) -> Rect {
         let i = self.m.inset;
         let inner = if self.opts.plain { r } else { r.inset(i, i) };
-        Rect::new(r.x + self.m.gutter, inner.y, (r.right() - self.m.gutter - r.x).max(0), inner.h).intersect(&inner)
+        Rect::new(r.x + self.m.gutter, inner.y, (r.right() - self.m.gutter - r.x).max(0), inner.h,
+        ).intersect(&inner)
     }
 
     pub fn paint(&self, p: &mut Painter<'_, '_>, r: Rect, s: State) {
@@ -652,7 +700,8 @@ impl TextArea {
             p.c.fill_rounded_rect(r.inset(i, i), p.t.radius - p.t.pxf(1.5), c.input);
         } else {
             let border = if s.enabled { hover_mix(c.border_strong, c.text_dim, s.hover) } else { c.border };
-            p.panel(r, p.t.radius, if s.enabled { c.input } else { c.bg }, border);
+            p.panel(r, p.t.radius, if s.enabled { c.input } else { c.bg }, border,
+            );
         }
         let saved = p.c.clip();
         let m = self.m;
@@ -674,7 +723,8 @@ impl TextArea {
         let st = self.style(p.t, col);
         if text.is_empty() && !self.placeholder.is_empty() {
             p.c.set_clip(tclip);
-            draw_text(p.c, p.glyphs, &self.style(p.t, c.text_dim), Point::new(tx, top + m.base), &self.placeholder);
+            draw_text(p.c, p.glyphs, &self.style(p.t, c.text_dim), Point::new(tx, top + m.base), &self.placeholder,
+            );
         }
         if !self.valid || self.rows.is_empty() {
             p.c.set_clip(saved);
@@ -689,7 +739,8 @@ impl TextArea {
         let caret_line = self.rows.get(caret_row).line;
         let line_tint = self.opts.highlight_line && sel.is_empty();
         let tint = c.text.fade(if p.t.dark { 16 } else { 11 });
-        let (hl_all, hl_cur) = (c.warning.fade(if p.t.dark { 90 } else { 75 }), c.warning.fade(if p.t.dark { 190 } else { 170 }));
+        let (hl_all, hl_cur) = (c.warning.fade(if p.t.dark { 90 } else { 75 }), c.warning.fade(if p.t.dark { 190 } else { 170 }),
+        );
         let sel_fill = if active { c.accent_soft } else { c.control };
         let num_st = self.style(p.t, c.text_dim);
         let num_cur = self.style(p.t, c.text);
@@ -705,7 +756,8 @@ impl TextArea {
                 let nst = if row.line == caret_line { &num_cur } else { &num_st };
                 let w = measure(nst, num);
                 p.c.set_clip(Rect::new(r.x, clip.y, m.gutter - l, clip.h).intersect(&clip));
-                draw_text(p.c, p.glyphs, nst, Point::new(gx - m.gutter_pad - ceil(w) as i32, base), num);
+                draw_text(p.c, p.glyphs, nst, Point::new(gx - m.gutter_pad - ceil(w) as i32, base), num,
+                );
             }
             prev_line = row.line as i64;
             p.c.set_clip(tclip);
@@ -720,7 +772,8 @@ impl TextArea {
                 let (a, b) = self.hl[j];
                 let (a, b) = (a.max(row.start) as usize, b.min(row.end) as usize);
                 if a < b || (a == b && self.hl[j].1 > row.end) {
-                    let (x0, x1) = (floor(xa(a)) as i32, ceil(xa(b)) as i32 + if self.hl[j].1 > row.end { p.t.px(5) } else { 0 });
+                    let (x0, x1) = (floor(xa(a)) as i32, ceil(xa(b)) as i32 + if self.hl[j].1 > row.end { p.t.px(5) } else { 0 },
+                    );
                     let fill = if Some(j) == self.hl_cur { hl_cur } else { hl_all };
                     p.c.fill_rect(Rect::new(tx + x0, y, x1 - x0, lh), fill);
                 }
@@ -746,7 +799,8 @@ impl TextArea {
                 let sx = self.hbar.offset as f32;
                 let slack = p.t.pxf(32.0);
                 let (a, ax, b) = visible_span(&st, line, sx - slack, sx + r.w as f32 + slack);
-                draw_text_at(p.c, p.glyphs, &st, (gx + m.pad_x) as f32 - sx + ax, base, &line[a..b]);
+                draw_text_at(p.c, p.glyphs, &st, (gx + m.pad_x) as f32 - sx + ax, base, &line[a..b],
+                );
             } else {
                 draw_text(p.c, p.glyphs, &st, Point::new(tx, base), line);
             }
@@ -754,7 +808,8 @@ impl TextArea {
         p.c.set_clip(tclip);
         if active && blink_on(self.blink_start, p.now) {
             let x = iround(self.x_in_row(p.t, caret_row, caret));
-            p.c.fill_rect(Rect::new(tx + x, top + caret_row as i32 * lh, m.caret_w, lh), c.accent);
+            p.c.fill_rect(Rect::new(tx + x, top + caret_row as i32 * lh, m.caret_w, lh), c.accent,
+            );
         }
         p.c.set_clip(clip);
         self.bar.paint(p, r);
@@ -813,7 +868,8 @@ impl TextArea {
             }
         };
         if let Some((a, b, moved)) = dirty {
-            rows(cx, a, if moved { usize::MAX } else { b.saturating_sub(1).max(a) });
+            rows(cx, a, if moved { usize::MAX } else { b.saturating_sub(1).max(a) },
+            );
         }
         if dirty.is_some() || (s0.caret, s0.anchor, s0.blink) != (s1.caret, s1.anchor, s1.blink) {
             rows(cx, s0.caret_row, s1.caret_row);
@@ -961,7 +1017,8 @@ impl TextArea {
                 }
                 let mut s = String::from("\n");
                 if self.opts.tab_indents {
-                    s.push_str(indent::auto_indent(self.buf.text(), self.buf.selection().start));
+                    s.push_str(indent::auto_indent(self.buf.text(), self.buf.selection().start,
+                    ));
                 }
                 self.edit(t, |b| b.insert(&s))
             }
@@ -978,7 +1035,8 @@ impl TextArea {
                 }
                 'c' | 'x' => {
                     if self.buf.has_selection() {
-                        cx.request(Request::SetClipboard(String::from(self.buf.selected_text())));
+                        cx.request(Request::SetClipboard(String::from(self.buf.selected_text(),
+                        )));
                         ch == 'x' && self.edit(t, |b| b.delete_selection())
                     } else {
                         false
@@ -1092,7 +1150,8 @@ impl TextArea {
                 cx.damage(self.hbar.track(cx.rect, gx));
                 return true;
             }
-            WEvent::Move { pos, captured: true } if self.hbar.grab.is_some() => {
+            WEvent::Move { pos, captured: true ,
+            } if self.hbar.grab.is_some() => {
                 self.hbar.drag(cx.rect, gx, pos.x);
                 return true;
             }
@@ -1106,7 +1165,8 @@ impl TextArea {
         if self.bar.event(e, cx.rect, cx).is_some() {
             return true;
         }
-        if let WEvent::Move { pos, captured: false } = *e {
+        if let WEvent::Move { pos, captured: false ,
+        } = *e {
             let hot = self.hbar.thumb(cx.rect, gx).is_some() && self.hbar.track(cx.rect, gx).contains(pos);
             if hot != self.hbar.hot {
                 self.hbar.hot = hot;
@@ -1115,7 +1175,8 @@ impl TextArea {
         }
         let t = cx.t;
         match *e {
-            WEvent::Down { pos, button: MouseButton::Left, mods, clicks } => {
+            WEvent::Down { pos, button: MouseButton::Left, mods, clicks ,
+            } => {
                 let i = self.pos_at(t, pos);
                 match clicks {
                     1 => {
@@ -1146,7 +1207,8 @@ impl TextArea {
                 cx.action(Action::Context(self.buf.caret()));
                 true
             }
-            WEvent::Move { pos, captured: true } if self.drag.is_some() => {
+            WEvent::Move { pos, captured: true ,
+            } if self.drag.is_some() => {
                 let r = cx.rect;
                 let outside = pos.y < r.y || pos.y >= r.bottom() || (!self.opts.wrap && (pos.x < gx || pos.x >= r.right()));
                 if outside {
@@ -1231,7 +1293,8 @@ impl TextArea {
             text[..caret].bytes().filter(|&c| c == b'\n').count()
         };
         let lines = if self.valid && !self.rows.is_empty() { self.rows.lines() } else { text.bytes().filter(|&c| c == b'\n').count() + 1 };
-        TextPosition { line, column: text[ls..caret].chars().count(), lines, selected_chars: self.buf.selected_text().chars().count(), offset: caret }
+        TextPosition { line, column: text[ls..caret].chars().count(), lines, selected_chars: self.buf.selected_text().chars().count(), offset: caret ,
+        }
     }
 
     fn line_offset(&self, line: usize) -> usize {
@@ -1289,13 +1352,18 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     /// Runs `f` on a text area and repaints it (whole) if `f` returns true.
-    fn with_area<R>(&mut self, id: WidgetId, f: impl FnOnce(&mut TextArea, &Theme) -> (R, bool)) -> Option<R> {
+    fn with_area<R>(&mut self, id: WidgetId, f: impl FnOnce(&mut TextArea, &Theme) -> (R, bool),
+    ) -> Option<R> {
         let i = self.core.index(id)?;
         let t = self.core.theme;
-        let crate::widgets::Kind::TextArea(a) = &mut self.core.nodes[i].kind else { return None };
+        let crate::widgets::Kind::TextArea(a) = &mut self.core.nodes[i].kind else { return None ;
+        };
         let (r, changed) = f(a, &t);
         let relayout = !a.valid;
-        if relayout {
+        let grow = changed && a.auto_grow.is_some();
+        if grow {
+            self.core.relayout(i);
+        } else if relayout {
             self.core.rearrange(i);
         } else if changed {
             self.core.repaint(i);
@@ -1424,7 +1492,8 @@ impl<M: Clone + 'static> Ui<M> {
     /// Highlights byte ranges of a text area (search matches: sorted, disjoint); `current`
     /// (an index into `ranges`) is emphasized. Edits keep them in place (ranges touched by an
     /// edit disappear). An empty vector clears them.
-    pub fn set_highlights(&mut self, id: WidgetId, ranges: &[Range<usize>], current: Option<usize>) {
+    pub fn set_highlights(&mut self, id: WidgetId, ranges: &[Range<usize>], current: Option<usize>,
+    ) {
         self.with_area(id, |a, _| {
             a.hl.clear();
             a.hl.extend(ranges.iter().map(|r| (r.start as u32, r.end as u32)));

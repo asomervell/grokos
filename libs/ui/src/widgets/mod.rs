@@ -88,6 +88,8 @@ pub enum ButtonStyle {
     /// Neutral filled button.
     #[default]
     Secondary,
+    /// Neutral action button with fully rounded ends.
+    Capsule,
     /// Accent-filled call to action.
     Primary,
     /// Red, for destructive actions.
@@ -514,7 +516,7 @@ impl Kind {
             Kind::Slider(_) => Size::new(t.px(160), t.px(24)),
             Kind::Progress(_) => Size::new(t.px(160), t.px(6)),
             Kind::TextField(f) => f.measure(t),
-            Kind::TextArea(a) => a.measure(t),
+            Kind::TextArea(a) => a.measure(t, avail),
             Kind::List(l) => l.measure(t),
             Kind::Separator => Size::new(t.line(), t.line()),
             Kind::Spacer => Size::new(0, 0),

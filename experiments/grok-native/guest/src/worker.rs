@@ -20,7 +20,7 @@ use vibe_rt::{
 
 use crate::{
     activity::BotActivity,
-    auth::Client,
+    auth::{Client, PendingLogin},
     control::{self, PublicState},
     conversations::{TranscriptPage, TranscriptRead, TranscriptRevision, TranscriptUpdate},
     model::{AppState, Attachment, BotHarness, Command, Event},
@@ -104,8 +104,10 @@ pub fn start_with_demo(demo: bool) -> Result<NativeBackend, String> {
                 network,
                 public,
                 client: None,
+                pending_login: None,
                 watch: None,
                 live_replies: LiveReplies::default(),
+                send_feedback: None,
                 state: AppState::default(),
                 drafts: BTreeMap::new(),
                 revision: None,
@@ -124,8 +126,10 @@ struct Worker {
     network: Channel,
     public: Arc<Mutex<PublicState>>,
     client: Option<Arc<Client>>,
+    pending_login: Option<LoginAttempt>,
     watch: Option<Watch>,
     live_replies: LiveReplies,
+    send_feedback: Option<String>,
     state: AppState,
     drafts: BTreeMap<String, Vec<Attachment>>,
     revision: Option<TranscriptRevision>,
@@ -134,10 +138,23 @@ struct Worker {
     demo: Option<(crate::demo::DemoAccount, AppState)>,
 }
 
+struct LoginAttempt {
+    login: PendingLogin,
+    deadline: Instant,
+    next_poll: Instant,
+}
+
 fn is_background(command: &Command) -> bool {
     matches!(
         command,
-        Command::LoadActivity { .. } | Command::SavePreferences { .. } | Command::CloseAfterPending
+        Command::LoadActivity { .. }
+            | Command::SavePreferences { .. }
+            | Command::CloseAfterPending
+            | Command::LoadAccount
+            | Command::Login
+            | Command::AddAccount
+            | Command::CancelAccountLogin
+            | Command::OpenAccountPage(_)
     )
 }
 
@@ -156,7 +173,16 @@ impl Worker {
                 Err(error) => self.state.status = error,
             }
         }
+        if self.demo.is_none() {
+            match Client::list_saved_accounts() {
+                Ok(accounts) => self.state.saved_accounts = accounts,
+                Err(error) => self.state.account_error = error,
+            }
+        }
         self.publish();
+        if self.state.authenticated && self.demo.is_none() {
+            self.shared.commands.lock().push_back(Command::LoadAccount);
+        }
 
         let mut bytes = Vec::new();
         let mut handles = Vec::new();
@@ -184,6 +210,14 @@ impl Worker {
                 }
                 continue;
             }
+            if self
+                .pending_login
+                .as_ref()
+                .is_some_and(|attempt| Instant::now() >= attempt.next_poll)
+            {
+                self.poll_login();
+                continue;
+            }
             if let Some(watch) = &self.watch {
                 let updates = watch.take();
                 self.apply_watch(updates);
@@ -197,6 +231,11 @@ impl Worker {
                 continue;
             }
             let deadline = self.state.authenticated.then_some(deadline);
+            let deadline = match (deadline, self.pending_login.as_ref()) {
+                (Some(deadline), Some(attempt)) => Some(deadline.min(attempt.next_poll)),
+                (None, Some(attempt)) => Some(attempt.next_poll),
+                (deadline, None) => deadline,
+            };
             match self.wait(deadline) {
                 Ok(()) => {
                     let _ = self.network.read(&mut bytes, &mut handles);
@@ -234,13 +273,133 @@ impl Worker {
         public.gateway_status = "";
     }
 
+    fn open_browser(&self, url: &str) {
+        let mut public = self.public.lock();
+        public.browser_request_id = public
+            .browser_request_id
+            .saturating_add(1)
+            .max(Instant::now().as_nanos());
+        public.login_url = url.into();
+    }
+
+    fn install_account(&mut self, client: Client) {
+        self.pending_login = None;
+        let saved = client.saved_accounts();
+        if let Some(previous) = &self.client {
+            previous.retire_session();
+        }
+        let generation = self.state.account_generation.saturating_add(1);
+        self.set_client(client);
+        self.state = AppState {
+            authenticated: true,
+            account_generation: generation,
+            ..AppState::default()
+        };
+        match saved {
+            Ok(accounts) => {
+                if let Some(current) = accounts.iter().find(|account| account.current) {
+                    self.state.account = Some(crate::account::AccountSettings {
+                        identity: crate::account::AccountIdentity {
+                            id: current.id.clone(),
+                            name: current.name.clone(),
+                            email: current.email.clone(),
+                            team: current.team.clone(),
+                        },
+                        linked_accounts: accounts.clone(),
+                        ..Default::default()
+                    });
+                }
+                self.state.saved_accounts = accounts;
+            }
+            Err(error) => self.state.account_error = error,
+        }
+        self.drafts.clear();
+        self.revision = None;
+        self.pending_transcript = None;
+        self.sync = SyncSchedule::default();
+        self.shared.commands.lock().retain(|command| {
+            matches!(
+                command,
+                Command::SavePreferences { .. } | Command::CloseAfterPending | Command::LoadAccount
+            )
+        });
+        self.shared
+            .events
+            .lock()
+            .retain(|event| matches!(event, Event::PreferencesSaved { .. } | Event::ReadyToClose));
+        self.public.lock().login_url.clear();
+    }
+
+    fn poll_login(&mut self) {
+        let Some(mut attempt) = self.pending_login.take() else {
+            return;
+        };
+        if Instant::now() >= attempt.deadline {
+            self.state.account_loading = false;
+            self.state.account_login_pending = false;
+            self.state.account_error = "Sign-in timed out; try again.".into();
+            self.public.lock().login_url.clear();
+            self.publish();
+            return;
+        }
+        match attempt.login.poll_replacing(self.client.as_deref()) {
+            Ok(Some(client)) => {
+                self.install_account(client);
+                if let Err(error) = self.load_account() {
+                    self.state.account_error = error;
+                }
+                self.state.account_loading = false;
+            }
+            Ok(None) => {
+                attempt.next_poll = Instant::after(Duration::from_secs(1));
+                self.pending_login = Some(attempt);
+            }
+            Err(error) => {
+                self.state.account_loading = false;
+                self.state.account_login_pending = false;
+                self.state.account_error = error;
+                self.public.lock().login_url.clear();
+            }
+        }
+        self.publish();
+    }
+
+    fn load_account(&mut self) -> Result<(), String> {
+        self.state.account_loading = true;
+        self.state.account_error.clear();
+        self.publish();
+        let result = self
+            .client()?
+            .read_account(Instant::after(Duration::from_secs(8)));
+        self.state.account_loading = false;
+        match result {
+            Ok(account) => {
+                self.state.saved_accounts = account.settings.linked_accounts.clone();
+                self.state.account = Some(account.settings);
+                self.state.account_error = account.warning;
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn execute(&mut self, command: Command) {
         let preference_save = matches!(command, Command::SavePreferences { .. });
+        let account_work = matches!(
+            command,
+            Command::LoadAccount
+                | Command::AddAccount
+                | Command::SwitchAccount { .. }
+                | Command::RemoveAccount { .. }
+                | Command::UpdateAccountName { .. }
+        );
         let close_barrier = matches!(command, Command::CloseAfterPending);
         let selection = matches!(command, Command::SelectConversation { .. });
+        let sending = matches!(command, Command::Send { .. });
         let foreground = !selection && !is_background(&command);
         if foreground || selection {
             self.state.status.clear();
+            self.send_feedback = None;
         }
         if foreground {
             self.state.busy = true;
@@ -249,7 +408,15 @@ impl Worker {
         let result = self.handle(command);
         let success = result.is_ok();
         if let Err(error) = result {
-            self.state.status = error;
+            if account_work {
+                self.state.account_error = error;
+                self.state.account_loading = false;
+            } else {
+                if sending {
+                    self.send_feedback = Some(error.clone());
+                }
+                self.state.status = error;
+            }
         }
         if foreground {
             self.public.lock().login_url.clear();
@@ -344,7 +511,7 @@ impl Worker {
                 false
             }
         };
-        let error = self.sync.error();
+        let error = self.sync.visible_error(self.state.transcript_loaded);
         let error_changed = self.state.sync_error != error;
         if error_changed {
             self.state.sync_error = error.into();
@@ -464,21 +631,35 @@ impl Worker {
         if let Some(watch) = &self.watch {
             watch.checkpoint(update.generation, update.updated_through);
         }
-        self.live_replies.reconcile(
+        self.live_replies.reconcile_snapshot(
             update.generation,
             update.updated_through,
+            &update.row_revisions,
             &mut update.messages,
         );
         let newly_loaded = !core::mem::replace(&mut self.state.transcript_loaded, true);
         if update.messages == self.state.messages {
             return newly_loaded;
         }
+        let assistant_changed = !self
+            .state
+            .messages
+            .iter()
+            .filter(|row| row.role == "assistant")
+            .eq(update.messages.iter().filter(|row| row.role == "assistant"));
         self.state.messages = update.messages;
         self.collect_attachments();
-        if self.state.status == "Message sent" {
-            self.state.status.clear();
+        if assistant_changed {
+            self.reply_progress();
         }
         true
+    }
+
+    fn reply_progress(&mut self) {
+        clear_send_feedback(&mut self.state, &mut self.send_feedback);
+        self.sync.transcript.error = None;
+        self.sync.transcript.retry_delay = Duration::ZERO;
+        self.state.sync_error = self.sync.visible_error(self.state.transcript_loaded).into();
     }
 
     fn collect_attachments(&mut self) {
@@ -503,33 +684,70 @@ impl Worker {
             return Ok(());
         }
         match command {
-            Command::Login => {
-                let login = Client::begin_login("/data/grok")?;
-                self.public.lock().login_url = login.url().into();
-                self.event(Event::OpenLoginUrl(login.url().into()));
-                self.state.status = "Finish signing in in your Mac browser".into();
-                self.publish();
-                let deadline = Instant::after(Duration::from_secs(180));
-                while Instant::now() < deadline {
-                    if let Some(client) = login.poll()? {
-                        self.set_client(client);
-                        self.state = AppState {
-                            authenticated: true,
-                            busy: true,
-                            ..AppState::default()
-                        };
-                        self.drafts.clear();
-                        self.revision = None;
-                        self.pending_transcript = None;
-                        self.sync = SyncSchedule::default();
-                        return Ok(());
-                    }
-                    thread::sleep(Duration::from_secs(1));
+            Command::Login | Command::AddAccount => {
+                // Preserve a recoverable saved account before replacing the active login.
+                if self.state.authenticated && self.state.account.is_none() {
+                    self.load_account()?;
                 }
+                if self.pending_login.is_some() {
+                    return Err("Finish or cancel the current sign-in first.".into());
+                }
+                let login = Client::begin_login("/data/grok")?;
+                self.open_browser(login.url());
+                self.event(Event::OpenLoginUrl(login.url().into()));
+                self.state.account_loading = true;
+                self.state.account_login_pending = true;
+                self.state.account_error.clear();
+                if !self.state.authenticated {
+                    self.state.status = "Finish signing in in your Mac browser".into();
+                }
+                self.pending_login = Some(LoginAttempt {
+                    login,
+                    deadline: Instant::after(Duration::from_secs(180)),
+                    next_poll: Instant::now(),
+                });
+                Ok(())
+            }
+            Command::CancelAccountLogin => {
+                self.pending_login = None;
+                self.state.account_loading = false;
+                self.state.account_login_pending = false;
+                self.state.account_error.clear();
                 self.public.lock().login_url.clear();
-                Err("Sign-in timed out; try again".into())
+                Ok(())
+            }
+            Command::LoadAccount => self.load_account(),
+            Command::SwitchAccount { id } => {
+                let client = match &self.client {
+                    Some(client) => client.switch_account(&id)?,
+                    None => Client::restore_account(&id)?,
+                };
+                self.install_account(client);
+                self.load_account()
+            }
+            Command::RemoveAccount { id } => {
+                match &self.client {
+                    Some(client) => client.remove_account(&id)?,
+                    None => Client::remove_saved_account(&id)?,
+                };
+                self.state.saved_accounts = Client::list_saved_accounts()?;
+                if self.state.authenticated {
+                    self.load_account()
+                } else {
+                    Ok(())
+                }
+            }
+            Command::UpdateAccountName { name } => {
+                self.client()?.update_account_name(&name)?;
+                self.load_account()
+            }
+            Command::OpenAccountPage(page) => {
+                self.open_browser(page.url());
+                self.event(Event::OpenExternalUrl(page.url().into()));
+                Ok(())
             }
             Command::SignOut => {
+                self.pending_login = None;
                 let warning = self.client()?.sign_out()?;
                 self.watch.take();
                 self.client.take();
@@ -538,13 +756,22 @@ impl Worker {
                 self.revision = None;
                 self.pending_transcript = None;
                 self.sync = SyncSchedule::default();
-                self.state = AppState::default();
-                *self.public.lock() = PublicState::default();
+                self.state = AppState {
+                    account_generation: self.state.account_generation.saturating_add(1),
+                    ..AppState::default()
+                };
+                let request_id = self.public.lock().browser_request_id;
+                *self.public.lock() = PublicState {
+                    browser_request_id: request_id,
+                    ..PublicState::default()
+                };
+                self.state.saved_accounts = Client::list_saved_accounts()?;
                 // Never replay account commands or old account data across sign-out.
                 self.shared.commands.lock().retain(|command| {
                     matches!(
                         command,
                         Command::Login
+                            | Command::AddAccount
                             | Command::SavePreferences { .. }
                             | Command::CloseAfterPending
                     )
@@ -562,7 +789,8 @@ impl Worker {
                 let settings = self.client()?.change_sidebar(change)?;
                 self.state.sidebar = Some(settings);
                 self.sync.sidebar.success(Instant::now(), SIDEBAR_INTERVAL);
-                self.state.sync_error = self.sync.error().into();
+                self.state.sync_error =
+                    self.sync.visible_error(self.state.transcript_loaded).into();
                 Ok(())
             }
             Command::LoadActivity { id } => {
@@ -600,7 +828,8 @@ impl Worker {
                 }
                 if self.state.selected_conversation.as_ref() != Some(&id) {
                     self.switch_to(Some(id));
-                    self.state.sync_error = self.sync.error().into();
+                    self.state.sync_error =
+                        self.sync.visible_error(self.state.transcript_loaded).into();
                 }
                 Ok(())
             }
@@ -611,6 +840,7 @@ impl Worker {
                 self.state.pending_attachments.clear();
                 self.state.turn = None;
                 self.state.status = "Message sent".into();
+                self.send_feedback = Some(self.state.status.clone());
                 let now = Instant::now();
                 self.sync.reply_until = now + Duration::from_secs(45);
                 self.sync.transcript.next = now;
@@ -648,6 +878,13 @@ impl Worker {
             }
         }
     }
+}
+
+fn clear_send_feedback(state: &mut AppState, feedback: &mut Option<String>) {
+    if feedback.as_deref() == Some(state.status.as_str()) {
+        state.status.clear();
+    }
+    *feedback = None;
 }
 
 const SIDEBAR_INTERVAL: Duration = Duration::from_secs(60);
@@ -723,6 +960,14 @@ impl SyncSchedule {
             Poll::Roster => &mut self.roster,
             Poll::Sidebar => &mut self.sidebar,
             Poll::Transcript => &mut self.transcript,
+        }
+    }
+
+    fn visible_error(&self, transcript_loaded: bool) -> &str {
+        if transcript_loaded {
+            self.transcript.error.as_deref().unwrap_or("")
+        } else {
+            self.error()
         }
     }
 

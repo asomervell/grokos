@@ -3,7 +3,7 @@
 use alloc::{format, string::String, vec::Vec};
 use vibe_app::format::Clock;
 use vibe_rt::time::DateTime;
-use vibe_ui::{Align, Builder, Icon, Insets, PanelStyle, TextAlign, Tone, Ui, WidgetId};
+use vibe_ui::{Align, Builder, Icon, Insets, PanelStyle, TextAlign, TextRole, Tone, Ui, WidgetId};
 
 use crate::{Message, ui::Msg};
 
@@ -284,12 +284,15 @@ fn message_contents(b: &mut Builder<'_, Msg>, message: &Message, timestamp: Opti
     b.column()
         .fill()
         .style(PanelStyle::Bubble { outgoing })
-        .insets(Insets::xy(14, 10))
+        .insets(Insets::xy(12, 8))
         .spacing(8)
         .children(|b| {
             if outgoing {
                 if !message.text.is_empty() {
-                    b.label(&message.text).tone(Tone::OnAccent).wrap();
+                    b.label(&message.text)
+                        .role(TextRole::Transcript)
+                        .tone(Tone::OnAccent)
+                        .wrap();
                 }
             } else {
                 message_body(b, &message.text);
@@ -342,7 +345,7 @@ fn message_body(b: &mut Builder<'_, Msg>, mut source: &str) {
     for _ in 0..MAX_STYLED_BLOCKS {
         match next_block(&mut source) {
             Some(Block::Paragraph(text)) => {
-                b.label(text).wrap();
+                b.label(text).role(TextRole::Transcript).wrap();
             }
             Some(Block::Heading(text)) => {
                 b.heading(text).wrap();
@@ -357,7 +360,7 @@ fn message_body(b: &mut Builder<'_, Msg>, mut source: &str) {
         }
     }
     if !source.trim().is_empty() {
-        b.label(source).wrap();
+        b.label(source).role(TextRole::Transcript).wrap();
     }
 }
 
@@ -368,8 +371,10 @@ fn list_item(b: &mut Builder<'_, Msg>, marker: &str, depth: usize, text: &str) {
         .spacing(6)
         .children(|b| {
             let bullet = matches!(marker, "-" | "*" | "+");
-            b.label(if bullet { "•" } else { marker }).dim();
-            b.label(text).wrap().fill();
+            b.label(if bullet { "•" } else { marker })
+                .role(TextRole::Transcript)
+                .dim();
+            b.label(text).role(TextRole::Transcript).wrap().fill();
         });
 }
 

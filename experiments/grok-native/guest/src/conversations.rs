@@ -45,6 +45,7 @@ pub(crate) struct TranscriptUpdate {
     pub(crate) messages: Vec<Message>,
     pub(crate) generation: u64,
     pub(crate) updated_through: u64,
+    pub(crate) row_revisions: Vec<(u64, u64)>,
 }
 
 pub(crate) enum TranscriptRead {
@@ -59,6 +60,7 @@ pub(crate) struct TranscriptPage {
     updated_through: u64,
     entries: Vec<Value>,
     messages: Vec<Message>,
+    row_revisions: Vec<(u64, u64)>,
     remaining: usize,
     failures_at_current_entry: u8,
 }
@@ -76,6 +78,7 @@ impl TranscriptPage {
             updated_through,
             entries,
             messages: Vec::new(),
+            row_revisions: Vec::new(),
             remaining: TRANSCRIPT_BUDGET - 128,
             failures_at_current_entry: 0,
         }
@@ -98,6 +101,7 @@ impl TranscriptPage {
             messages: self.messages,
             generation: self.generation,
             updated_through: self.updated_through,
+            row_revisions: self.row_revisions,
         }
     }
 }
@@ -152,7 +156,15 @@ impl Client {
                 &mut page.remaining,
             );
             match parsed {
-                Ok(message) => page.messages.extend(message),
+                Ok(message) => {
+                    if message.is_some()
+                        && let (Some(sequence), Some(stamp)) =
+                            (sequence, number(entry.get("updatedSeq")))
+                    {
+                        page.row_revisions.push((sequence, stamp));
+                    }
+                    page.messages.extend(message);
+                }
                 Err(error) => {
                     *pending = None;
                     return Err(error);

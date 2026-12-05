@@ -38,6 +38,8 @@ pub(crate) struct Roster {
     panel: WidgetId,
     menu: WidgetId,
     header: WidgetId,
+    account_name: WidgetId,
+    account_initials: WidgetId,
     search_open: bool,
     search: WidgetId,
     search_field: WidgetId,
@@ -113,13 +115,18 @@ impl Roster {
                     .bind(&mut roster.list);
                 b.caption("").wrap().visible(false).bind(&mut roster.empty);
                 b.row().height(44).spacing(10).children(|b| {
-                    b.icon_button(Icon::User)
-                        .size(36, 36)
-                        .tooltip("Account settings")
-                        .on_click(Msg::OpenPreferences);
+                    b.stack().size(36, 36).children(|b| {
+                        b.button("")
+                            .size(36, 36)
+                            .tooltip("Account settings")
+                            .on_click(Msg::OpenPreferences);
+                        b.label("?")
+                            .align(Align::Center)
+                            .bind(&mut roster.account_initials);
+                    });
                     b.stack().fill().children(|b| {
                         b.row().children(|b| {
-                            b.label("Account");
+                            b.label("Account").bind(&mut roster.account_name);
                             b.spacer().fill();
                         });
                         b.button("")
@@ -137,6 +144,30 @@ impl Roster {
     }
 
     pub(crate) fn render(&mut self, ui: &mut Ui<Msg>, state: &AppState) {
+        let name = state
+            .account
+            .as_ref()
+            .map(|account| {
+                if account.identity.name.is_empty() {
+                    account.identity.email.as_str()
+                } else {
+                    account.identity.name.as_str()
+                }
+            })
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Account");
+        ui.set_text(self.account_name, name);
+        let initials = state
+            .account
+            .as_ref()
+            .map(|account| {
+                crate::preferences::account_initials(
+                    &account.identity.name,
+                    &account.identity.email,
+                )
+            })
+            .unwrap_or_else(|| String::from("?"));
+        ui.set_text(self.account_initials, &initials);
         if !state.authenticated {
             ui.set_text(self.search_field, "");
             self.edit = None;

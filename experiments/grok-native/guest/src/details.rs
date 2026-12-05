@@ -52,17 +52,17 @@ impl Details {
                 b.column()
                     .fill()
                     .style(PanelStyle::Window)
-                    .insets(Insets::new(12, 6, 10, 8))
-                    .spacing(10)
+                    .insets(Insets::new(16, 8, 16, 12))
+                    .spacing(16)
                     .children(|b| {
                         b.row().justify(Justify::End).children(|b| {
                             b.icon_button(Icon::Close)
                                 .tooltip("Close conversation details")
                                 .on_click(Msg::CloseDetails);
                         });
-                        b.column().spacing(8).children(|b| {
+                        b.column().padding(8).spacing(12).children(|b| {
                             b.canvas(Color::TRANSPARENT)
-                                .size(62, 62)
+                                .size(64, 64)
                                 .align(Align::Center)
                                 .bind(&mut avatar_canvas);
                             b.heading("")
@@ -70,7 +70,8 @@ impl Details {
                                 .text_align(TextAlign::Center)
                                 .bind(&mut title);
                         });
-                        b.tabs(&["Activity", "Library"], 0)
+                        b.pill_tabs(&["Activity", "Library"], 0)
+                            .align(Align::Center)
                             .on_select(Msg::DetailsTab)
                             .bind(&mut tabs);
                         b.scroll()
@@ -203,7 +204,13 @@ fn routine_card(b: &mut Builder<'_, Msg>, routine: &BotRoutine) {
                     b.caption(trigger).max_lines(2);
                 }
             });
-            b.caption(if routine.enabled { "On" } else { "Off" });
+            b.switch(routine.enabled)
+                .enabled(false)
+                .tooltip(if routine.enabled {
+                    "Routine enabled"
+                } else {
+                    "Routine disabled"
+                });
         });
 }
 
