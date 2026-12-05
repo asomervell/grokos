@@ -1,6 +1,6 @@
 # GrokOS
 
-GrokOS is a complete Rust operating system with its own kernel, native desktop, and Grok application in one 6.31MB download.
+GrokOS is a complete Rust operating system with its own kernel, native desktop, and Grok application in one 6MB download.
 
 Inspired by the 70KB program required to land on the moon. Although this includes a VM and a GUI. No javascript was harmed (or used) in the making of this stack.
 
