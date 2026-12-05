@@ -1,16 +1,14 @@
 # GrokOS
 
-A full Rust operating system with a native Grok desktop, based on [vibeOS](https://github.com/DimitriFourny/vibeOS). Stone and Paper themes, live conversations, and account switching.
+GrokOS is a complete Rust operating system with its own kernel, native desktop, and Grok application in one 6.26MB download.
 
 ![Native GrokOS desktop with fictional demo conversations](docs/screenshots/grokos-stone.jpg)
 
-[Paper](docs/screenshots/grokos-paper.jpg) · [Activity](docs/screenshots/grokos-activity.jpg)
+Stone and Paper themes, live conversations, and account switching.
 
 ## Install
 
-Download the macOS DMG from [Releases](https://github.com/asomervell/grokos/releases), open it, and drag **GrokOS** into **Applications**. Open GrokOS and sign in through your browser.
-
-Requires an **Apple Silicon Mac running macOS 13 or later**. The app includes its VM runtime; no Homebrew, Python, or separate VM installation is needed.
+Download macOS DMG from [Releases](https://github.com/asomervell/grokos/releases), open it, drag GrokOS into Applications. Open GrokOS and sign in through your browser. Requires an Apple Silicon Mac. Includes VM runtime.
 
 ## Inside
 
@@ -18,7 +16,7 @@ Requires an **Apple Silicon Mac running macOS 13 or later**. The app includes it
 - **Rust OS and desktop:** system services, compositor, native controls, applications, and Grok.
 - **Mac host:** a small native launcher and bundled QEMU runtime using Apple's hardware virtualization.
 
-The VM is allocated **128 MiB RAM**; the host runtime uses additional memory. A private **16 MiB writable disk** is created on first launch. No account or session is included in the download.
+The VM is allocated 128 MiB RAM; the host runtime uses additional memory. A private 16 MiB writable disk is created on first launch. No account or session is included in the download.
 
 ## Build
 
@@ -31,4 +29,8 @@ python3 experiments/grok-native/desktop.py --skip-normal-build
 
 Packaging tools live in [`distribution/`](distribution/).
 
-GrokOS additions use **Apache-2.0**. vibeOS retains **MIT**; QEMU and other dependencies retain their own licenses. See [notices](THIRD_PARTY_NOTICES.md) and [upstream updates](UPSTREAM.md).
+## License
+
+GrokOS is Apache-2.0 licensed. Based on [vibeOS](https://github.com/DimitriFourny/vibeOS) (MIT); QEMU and other dependencies retain their own licenses. See [notices](THIRD_PARTY_NOTICES.md) and [upstream updates](UPSTREAM.md).
+
+Independent developer proof of concept. This project explores a native operating system and desktop experience for use with Grok. It is not affiliated with, sponsored by, or endorsed by SpaceX Super Intelligence LLC or its affiliates. Grok and associated trademarks, logos, and brand assets belong to their respective owners. No ownership of, or rights to, those marks are claimed or granted.
