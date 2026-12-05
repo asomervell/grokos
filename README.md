@@ -2,6 +2,8 @@
 
 GrokOS is a complete Rust operating system with its own kernel, native desktop, and Grok application in one 6.27MB download.
 
+No javascript was harmed (or used) in the making of this stack.
+
 ![Native GrokOS desktop with fictional demo conversations](docs/screenshots/grokos-cover.png)
 
 Stone and Paper themes, live conversations, and account switching.
